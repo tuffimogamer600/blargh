@@ -1,0 +1,53 @@
+name: 'Build Shizuku APK'
+
+# Builds a debug-signed APK (installable right away, no keystore or secrets needed).
+# Run it from the "Actions" tab of the repository, then download the APK from the run's artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: 'ABI to build (arm64-v8a for most phones, leave empty for all ABIs: slower and bigger)'
+        required: false
+        default: 'arm64-v8a'
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - name: Set NDK
+        shell: bash
+        run: |
+          set -x
+          echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build with Gradle
+        shell: bash
+        run: |
+          ABI="${{ github.event.inputs.abi }}"
+          if [ -n "$ABI" ]; then ABI_ARG="-PabiFilters=$ABI"; else ABI_ARG=""; fi
+          ./gradlew --no-daemon $ABI_ARG assembleFDroidDebug
+        env:
+          JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true"
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: klickr-shizuku-debug-apk
+          path: smartautoclicker/build/outputs/apk/fDroid/debug/*.apk
+          if-no-files-found: error

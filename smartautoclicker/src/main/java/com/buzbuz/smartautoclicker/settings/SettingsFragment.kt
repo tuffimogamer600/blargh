@@ -16,6 +16,8 @@
  */
 package com.buzbuz.smartautoclicker.settings
 
+import android.content.ComponentName
+import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -27,11 +29,15 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
 import com.buzbuz.smartautoclicker.R
+import com.buzbuz.smartautoclicker.SmartAutoClickerService
 import com.buzbuz.smartautoclicker.core.common.navigation.getRevenueNavigator
 import com.buzbuz.smartautoclicker.core.ui.bindings.fields.setChecked
 import com.buzbuz.smartautoclicker.core.ui.bindings.fields.setDescription
 import com.buzbuz.smartautoclicker.core.ui.bindings.fields.setOnClickListener
 import com.buzbuz.smartautoclicker.core.ui.bindings.fields.setTitle
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuSettings
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuState
 import com.buzbuz.smartautoclicker.databinding.FragmentSettingsBinding
 
 import dagger.hilt.android.AndroidEntryPoint
@@ -106,8 +112,12 @@ class SettingsFragment : Fragment() {
             setOnClickListener { viewModel.showTroubleshootingDialog(requireActivity()) }
         }
 
+        setupShizukuFields()
+
         lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { ShizukuBridge.settings.collect(::updateShizukuSettings) }
+                launch { ShizukuBridge.state.collect(::updateShizukuState) }
                 launch { viewModel.isScenarioFiltersUiEnabled.collect(viewBinding.fieldShowScenarioFilters::setChecked) }
                 launch { viewModel.isLegacyActionUiEnabled.collect(viewBinding.fieldLegacyActionsUi::setChecked) }
                 launch { viewModel.isLegacyNotificationUiEnabled.collect(viewBinding.fieldLegacyNotificationUi::setChecked) }
@@ -120,6 +130,78 @@ class SettingsFragment : Fragment() {
                 launch { viewModel.shouldShowPurchase.collect(::updateRemoveAdsVisibility) }
             }
         }
+    }
+
+    private fun setupShizukuFields() {
+        val context = requireContext()
+
+        viewBinding.fieldShizukuStatus.apply {
+            setTitle(context.getString(R.string.field_shizuku_status_title))
+            setOnClickListener {
+                val state = ShizukuBridge.state.value
+                when {
+                    !state.binderAlive -> ShizukuBridge.getShizukuManagerIntent(context)?.let {
+                        startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    !state.permissionGranted -> ShizukuBridge.requestPermission()
+                    else -> ShizukuBridge.bindIfNeeded()
+                }
+            }
+        }
+
+        viewBinding.fieldShizukuTouch.apply {
+            setTitle(context.getString(R.string.field_shizuku_touch_title))
+            setDescription(context.getString(R.string.field_shizuku_touch_desc))
+            setOnClickListener { ShizukuBridge.setTouchEnabled(!ShizukuBridge.settings.value.touchEnabled) }
+        }
+
+        viewBinding.fieldShizukuSystemInput.apply {
+            setTitle(context.getString(R.string.field_shizuku_system_input_title))
+            setDescription(context.getString(R.string.field_shizuku_system_input_desc))
+            setOnClickListener { ShizukuBridge.setUseSystemInput(!ShizukuBridge.settings.value.useSystemInput) }
+        }
+
+        viewBinding.fieldShizukuCapture.apply {
+            setTitle(context.getString(R.string.field_shizuku_capture_title))
+            setDescription(context.getString(R.string.field_shizuku_capture_desc))
+            setOnClickListener { ShizukuBridge.setCaptureEnabled(!ShizukuBridge.settings.value.captureEnabled) }
+        }
+
+        viewBinding.fieldShizukuWatchdog.apply {
+            setTitle(context.getString(R.string.field_shizuku_watchdog_title))
+            setDescription(context.getString(R.string.field_shizuku_watchdog_desc))
+            setOnClickListener {
+                // The service might never have connected on this install, give Shizuku the component anyway.
+                ShizukuBridge.setAccessibilityComponent(
+                    ComponentName(context, SmartAutoClickerService::class.java).flattenToString()
+                )
+                ShizukuBridge.setWatchdogEnabled(!ShizukuBridge.settings.value.watchdogEnabled)
+            }
+        }
+    }
+
+    private fun updateShizukuSettings(settings: ShizukuSettings) {
+        viewBinding.fieldShizukuTouch.setChecked(settings.touchEnabled)
+        viewBinding.fieldShizukuSystemInput.setChecked(settings.useSystemInput)
+        viewBinding.fieldShizukuCapture.setChecked(settings.captureEnabled)
+        viewBinding.fieldShizukuWatchdog.setChecked(settings.watchdogEnabled)
+    }
+
+    private fun updateShizukuState(state: ShizukuState) {
+        val context = requireContext()
+
+        val status = buildString {
+            append(context.getString(when {
+                !state.binderAlive -> R.string.field_shizuku_status_not_running
+                !state.permissionGranted -> R.string.field_shizuku_status_no_permission
+                state.serviceConnected -> R.string.field_shizuku_status_connected
+                else -> R.string.field_shizuku_status_ready
+            }))
+            state.touchInfo?.let { append("\n").append(context.getString(R.string.field_shizuku_status_touch, it)) }
+            state.lastError?.let { append("\n").append(context.getString(R.string.field_shizuku_status_error, it)) }
+        }
+
+        viewBinding.fieldShizukuStatus.setDescription(status)
     }
 
     private fun updateForceEntireScreenVisibility(shouldBeVisible: Boolean) {

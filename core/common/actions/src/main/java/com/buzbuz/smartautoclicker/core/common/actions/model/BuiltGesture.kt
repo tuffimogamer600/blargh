@@ -24,8 +24,11 @@ import android.accessibilityservice.GestureDescription
  * @param chains the gestures to dispatch, in order. The gestures of a same chain must be dispatched in one go.
  * @param heldPointer the pointer left down on the screen once the whole gesture is played, or null when the gesture
  * leaves nothing behind.
+ * @param fingers the resolved fingers the gesture has been built from. Used to play the gesture without the
+ * accessibility service (Shizuku).
  */
 class BuiltGesture internal constructor(
     val chains: List<List<GestureDescription>>,
     val heldPointer: HeldPointer?,
+    internal val fingers: List<ResolvedFinger> = emptyList(),
 )

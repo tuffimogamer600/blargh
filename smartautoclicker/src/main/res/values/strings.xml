@@ -156,4 +156,21 @@
     <string name="button_import">Import</string>
     <string name="button_export">Export</string>
 
+    <!-- Shizuku settings -->
+    <string name="field_shizuku_status_title">Shizuku</string>
+    <string name="field_shizuku_status_not_running">Shizuku is not running. Start it, then tap here to open it.</string>
+    <string name="field_shizuku_status_no_permission">Permission not granted. Tap here to grant it.</string>
+    <string name="field_shizuku_status_ready">Shizuku is ready.</string>
+    <string name="field_shizuku_status_connected">Connected to Shizuku.</string>
+    <string name="field_shizuku_status_touch">Touch injection: %1$s</string>
+    <string name="field_shizuku_status_error">Error: %1$s</string>
+    <string name="field_shizuku_touch_title">Click with Shizuku</string>
+    <string name="field_shizuku_touch_desc">Send the clicks and gestures as real touches through Shizuku instead of the accessibility service. You can keep using the screen (joysticks, ...) while the auto clicker is clicking.</string>
+    <string name="field_shizuku_system_input_title">Use system input events</string>
+    <string name="field_shizuku_system_input_desc">Inject Android input events instead of writing raw touchscreen events. Try this if the raw touchscreen mode doesn\'t work on your device. Might not allow touching the screen at the same time on Android 13 and below.</string>
+    <string name="field_shizuku_capture_title">Capture the screen with Shizuku</string>
+    <string name="field_shizuku_capture_desc">Record the screen for the image detection through Shizuku. The screen recording permission is no longer requested. Requires Android 11 or newer.</string>
+    <string name="field_shizuku_watchdog_title">Keep the accessibility service enabled</string>
+    <string name="field_shizuku_watchdog_desc">Shizuku checks every few seconds that the accessibility service is enabled, and enables it again if Android disabled it.</string>
+
 </resources>

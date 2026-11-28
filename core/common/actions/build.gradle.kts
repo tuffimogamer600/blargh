@@ -31,5 +31,6 @@ dependencies {
 
     implementation(project(":core:common:base"))
     implementation(project(":core:common:permissions"))
+    implementation(project(":core:common:shizuku"))
     implementation(project(":core:common:ui"))
 }

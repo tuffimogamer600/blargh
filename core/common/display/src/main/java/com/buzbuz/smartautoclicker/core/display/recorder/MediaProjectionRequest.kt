@@ -29,6 +29,8 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
+
 
 /**
  * Handles the request for MediaProjection.
@@ -56,6 +58,15 @@ class MediaProjectionRequest {
           onFailure: () -> Unit,
           onError: () -> Unit,
      ) {
+          // With Shizuku, the screen is captured without any permission: there is nothing to request.
+          if (ShizukuBridge.isCaptureAvailable()) {
+               Log.i(TAG, "Capturing the screen with Shizuku, skipping the MediaProjection request")
+               ShizukuBridge.isShizukuCaptureSession = true
+               onSuccess(ShizukuBridge.CAPTURE_RESULT_CODE, Intent())
+               return
+          }
+          ShizukuBridge.isShizukuCaptureSession = false
+
           val projectionManager = ContextCompat
                .getSystemService(context, MediaProjectionManager::class.java) ?: return
 

@@ -38,6 +38,7 @@ airbnbLottie = "6.7.1"
 googleMaterial = "1.14.0"
 kotlinSerializationJson = "1.11.0"
 openCv = "4.12.0"
+shizuku = "13.1.5"
 ncnn = "20260113"
 googleDaggerHilt = "2.60.1"
 googleProtobufRuntime = "4.36.2"
@@ -111,6 +112,8 @@ androidx-room-runtime = { group = "androidx.room", name = "room-runtime", versio
 androidx-vectorDrawable = { group = "androidx.vectordrawable", name = "vectordrawable-animated", version.ref = "androidxVectorDrawable" }
 
 # Other
+rikka-shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+rikka-shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 airbnb-lottie = { group = "com.airbnb.android", name = "lottie", version.ref = "airbnbLottie" }
 google-material = { group = "com.google.android.material", name = "material", version.ref = "googleMaterial" }
 kotlin-reflect = { group = "org.jetbrains.kotlin", name = "kotlin-reflect", version.ref = "kotlin" }

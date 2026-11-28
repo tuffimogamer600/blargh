@@ -39,6 +39,21 @@ fun Service.startForegroundMediaProjectionServiceCompat(notificationId : Int, no
     }
 }
 
+/**
+ * Start the service as a foreground service.
+ *
+ * Starting with Android 14, a service can't be started with the media projection type unless the user has granted a
+ * projection. When the screen is captured another way (Shizuku), the special use type is used instead.
+ */
+fun Service.startForegroundServiceCompat(notificationId: Int, notification: Notification, useMediaProjectionType: Boolean) {
+    if (useMediaProjectionType || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        startForegroundMediaProjectionServiceCompat(notificationId, notification)
+        return
+    }
+
+    ServiceCompat.startForeground(this, notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+}
+
 fun AccessibilityService.requestFilterKeyEvents(enabled: Boolean) {
     val info = serviceInfo
 

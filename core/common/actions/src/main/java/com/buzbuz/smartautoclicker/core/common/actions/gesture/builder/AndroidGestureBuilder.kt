@@ -108,7 +108,7 @@ abstract class AndroidGestureBuilder internal constructor(
             val chains = slices.slices.toGestureChains()
             if (chains.isEmpty()) return null
 
-            BuiltGesture(chains, slices.toHeldPointer(gestureName, heldPointer, owner))
+            BuiltGesture(chains, slices.toHeldPointer(gestureName, heldPointer, owner), fingers)
         } catch (ex: IllegalArgumentException) {
             Log.w(TAG, "Gesture $gestureName has been refused by Android, skipping action", ex)
             null

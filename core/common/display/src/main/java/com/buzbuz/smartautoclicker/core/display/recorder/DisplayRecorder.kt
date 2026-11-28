@@ -28,6 +28,7 @@ import android.media.projection.MediaProjectionManager
 import android.util.Log
 import androidx.annotation.MainThread
 import androidx.annotation.WorkerThread
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
 
@@ -67,6 +68,11 @@ class DisplayRecorder @Inject internal constructor(
     /** Listener to notify upon projection ends. */
     private var stopListener: (() -> Unit)? = null
 
+    /** True if the screen is captured through Shizuku instead of a MediaProjection. */
+    private var isShizukuCapture: Boolean = false
+    /** True if the Shizuku service is currently mirroring the display into the image reader. */
+    private var isShizukuMirrorActive: Boolean = false
+
     /**
      * Start the media projection.
      *
@@ -88,6 +94,12 @@ class DisplayRecorder @Inject internal constructor(
      * @param stoppedListener listener called when the projection have been stopped unexpectedly.
      */
     suspend fun startProjection(resultCode: Int, data: Intent, stoppedListener: () -> Unit) = mutex.withLock {
+        if (resultCode == ShizukuBridge.CAPTURE_RESULT_CODE) {
+            startShizukuCapture(stoppedListener)
+            return@withLock
+        }
+
+        isShizukuCapture = false
         if (mediaProjectionProxy.isMediaProjectionStarted()) {
             Log.w(TAG, "Attempting to start media projection while already started.")
             return@withLock
@@ -108,6 +120,11 @@ class DisplayRecorder @Inject internal constructor(
      * @param displaySize the size of the display, in pixels.
      */
     suspend fun startScreenRecord(displaySize: Point): Unit = mutex.withLock {
+        if (isShizukuCapture) {
+            startShizukuScreenRecord(displaySize)
+            return
+        }
+
         if (!mediaProjectionProxy.isMediaProjectionStarted() || virtualDisplay != null) {
             Log.w(TAG, "Attempting to start screen record while already started.")
             return
@@ -124,6 +141,14 @@ class DisplayRecorder @Inject internal constructor(
     }
 
     suspend fun resizeDisplay(displaySize: Point): Unit = mutex.withLock {
+        if (isShizukuMirrorActive) {
+            Log.i(TAG, "Resizing Shizuku mirror display to $displaySize")
+
+            imageReaderProxy.resize(displaySize)
+            ShizukuBridge.resizeMirror(displaySize.x, displaySize.y, imageReaderProxy.surface)
+            return
+        }
+
         val vDisplay = virtualDisplay ?: return
 
         Log.i(TAG, "Resizing virtual display to $displaySize")
@@ -138,6 +163,9 @@ class DisplayRecorder @Inject internal constructor(
     }
 
     suspend fun validateScreenCapture(): Boolean {
+        // The Shizuku service wasn't able to mirror the display, no frame will ever come.
+        if (isShizukuCapture && !isShizukuMirrorActive) return false
+
         val startTimeMs = System.currentTimeMillis()
         while (System.currentTimeMillis() < startTimeMs + SCREEN_CAPTURE_VALIDATION_TIMEOUT_MS) {
             try {
@@ -181,6 +209,10 @@ class DisplayRecorder @Inject internal constructor(
             release()
             virtualDisplay = null
         }
+        if (isShizukuMirrorActive) {
+            ShizukuBridge.releaseMirror()
+            isShizukuMirrorActive = false
+        }
         imageReaderProxy.close()
     }
 
@@ -197,10 +229,54 @@ class DisplayRecorder @Inject internal constructor(
 
         mutex.withLock {
             mediaProjectionProxy.stopMediaProjection()
+            if (isShizukuCapture) ShizukuBridge.setServiceLostListener(null)
+            isShizukuCapture = false
+            stopListener = null
         }
+    }
+
+    /** Prepare the capture through Shizuku. No permission is needed, the service just has to be connected. */
+    private suspend fun startShizukuCapture(stoppedListener: () -> Unit) {
+        Log.d(TAG, "Start Shizuku screen capture")
+
+        isShizukuCapture = true
+        stopListener = stoppedListener
+
+        if (!ShizukuBridge.awaitService(SHIZUKU_SERVICE_TIMEOUT_MS)) {
+            Log.e(TAG, "Shizuku service is not available, can't capture the screen")
+            isShizukuCapture = false
+            stoppedListener()
+            return
+        }
+
+        ShizukuBridge.setServiceLostListener {
+            Log.w(TAG, "Shizuku service lost")
+            stopListener?.invoke()
+        }
+    }
+
+    private fun startShizukuScreenRecord(displaySize: Point) {
+        if (isShizukuMirrorActive) {
+            Log.w(TAG, "Attempting to start screen record while already started.")
+            return
+        }
+
+        Log.i(TAG, "Start Shizuku screen record with display size $displaySize")
+
+        imageReaderProxy.resize(displaySize)
+        val error = ShizukuBridge.createMirror(displaySize.x, displaySize.y, imageReaderProxy.surface)
+        if (error != null) {
+            // No frame will ever come: the capture validation reports the failure to the user.
+            Log.e(TAG, "Can't start the Shizuku screen record: $error")
+            return
+        }
+
+        isShizukuMirrorActive = true
     }
 }
 
+/** How long to wait for the Shizuku service to be connected when starting the capture, in milliseconds. */
+private const val SHIZUKU_SERVICE_TIMEOUT_MS = 5000L
 /** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */
 private const val SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS = 2000L
 /** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */

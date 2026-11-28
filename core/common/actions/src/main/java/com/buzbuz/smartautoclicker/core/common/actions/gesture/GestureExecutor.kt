@@ -28,7 +28,9 @@ import com.buzbuz.smartautoclicker.core.base.extensions.setCrashKey
 import com.buzbuz.smartautoclicker.core.base.workarounds.buildUnblockGesture
 import com.buzbuz.smartautoclicker.core.common.actions.model.BuiltGesture
 import com.buzbuz.smartautoclicker.core.common.actions.model.HeldPointer
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.PrintWriter
@@ -51,6 +53,9 @@ internal class GestureExecutor @Inject constructor(
     private val unblockGestureDebouncer: GestureDebouncer =
         GestureDebouncer(UNBLOCK_GESTURE_DELAY_MS)
 
+    /** Plays the gestures through Shizuku, when enabled and available. */
+    private val shizukuPlayer: ShizukuGesturePlayer = ShizukuGesturePlayer()
+
     private var completedGestures: Long = 0L
     private var cancelledGestures: Long = 0L
     private var errorGestures: Long = 0L
@@ -65,7 +70,9 @@ internal class GestureExecutor @Inject constructor(
 
 
     fun clear(service: AccessibilityService?) {
-        heldPointerManager.releaseHeldPointerNow(service)
+        // A pointer put down through Shizuku has nothing to do with the accessibility service, lift it directly.
+        if (shizukuPlayer.releaseAll()) heldPointerManager.onHeldPointerCancelled()
+        else heldPointerManager.releaseHeldPointerNow(service)
         userTouchWatcher.stop()
         completedGestures = 0L
         cancelledGestures = 0L
@@ -88,6 +95,8 @@ internal class GestureExecutor @Inject constructor(
      * interrupting the gesture itself is noticed, and until the pointer is no longer held.
      */
     suspend fun dispatchBuiltGesture(service: AccessibilityService, gesture: BuiltGesture): Boolean {
+        if (ShizukuBridge.isTouchReady() && gesture.fingers.isNotEmpty()) return dispatchWithShizuku(gesture)
+
         val dispatchStartMs = SystemClock.uptimeMillis()
         if (gesture.heldPointer != null) userTouchWatcher.start(service)
 
@@ -105,12 +114,40 @@ internal class GestureExecutor @Inject constructor(
     }
 
     /**
+     * Play the gesture through Shizuku instead of the accessibility service.
+     *
+     * The user touches are not watched: the touches injected by Shizuku live next to the ones of the user, nothing
+     * lifts the held pointer.
+     */
+    private suspend fun dispatchWithShizuku(gesture: BuiltGesture): Boolean {
+        val dispatchStartMs = SystemClock.uptimeMillis()
+
+        val played = try {
+            shizukuPlayer.play(gesture)
+        } catch (ce: CancellationException) {
+            heldPointerManager.onHeldPointerCancelled()
+            throw ce
+        }
+
+        if (!played) {
+            heldPointerManager.onHeldPointerCancelled()
+            return false
+        }
+
+        heldPointerManager.onHeldPointerContinuationChanged(gesture.heldPointer, dispatchStartMs)
+        completedGestures++
+        return true
+    }
+
+    /**
      * Some pixel devices have an OS issue on Android 15 & 16.
      * Injecting a double tap somewhere seems to fix the problem most of the time. This method will take care of
      * injecting this gesture, it will avoid spamming it by skipping unblock requests to close to the previous one.
      */
     suspend fun dispatchPixelWorkaroundGestureIfNeeded(service: AccessibilityService) {
         if (heldPointerManager.heldPointer != null) return
+        // The input block comes from the accessibility gestures, Shizuku touches don't have this issue.
+        if (ShizukuBridge.isTouchReady()) return
 
         if (unblockGestureDebouncer.shouldTrigger()) {
             Log.i(TAG, "Injecting unblock gesture")
@@ -131,6 +168,12 @@ internal class GestureExecutor @Inject constructor(
     /** Lift the pointer left down on the screen, if any, and wait for the system to have done it. */
     suspend fun releaseHeldPointer(service: AccessibilityService?): Boolean {
         userTouchWatcher.stop()
+
+        if (shizukuPlayer.hasPointers) {
+            shizukuPlayer.releaseAll()
+            heldPointerManager.onHeldPointerCancelled()
+            return true
+        }
 
         return heldPointerManager.releaseHeldPointer { release ->
             if (service == null) {

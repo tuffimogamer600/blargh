@@ -18,6 +18,7 @@ package com.buzbuz.smartautoclicker
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
+import android.content.ComponentName
 import android.content.Intent
 import android.util.Log
 import android.view.KeyEvent
@@ -26,7 +27,7 @@ import android.view.accessibility.AccessibilityEvent
 import com.buzbuz.smartautoclicker.core.base.Dumpable
 import com.buzbuz.smartautoclicker.core.base.data.AppComponentsProvider
 import com.buzbuz.smartautoclicker.core.base.extensions.requestFilterKeyEvents
-import com.buzbuz.smartautoclicker.core.base.extensions.startForegroundMediaProjectionServiceCompat
+import com.buzbuz.smartautoclicker.core.base.extensions.startForegroundServiceCompat
 import com.buzbuz.smartautoclicker.core.base.lifecycle.ActivityLifecycleTracker
 import com.buzbuz.smartautoclicker.core.base.notifications.NotificationIds
 import com.buzbuz.smartautoclicker.core.bitmaps.BitmapRepository
@@ -45,6 +46,7 @@ import com.buzbuz.smartautoclicker.core.dumb.domain.model.DumbScenario
 import com.buzbuz.smartautoclicker.core.dumb.engine.DumbEngine
 import com.buzbuz.smartautoclicker.core.processing.domain.SmartProcessingRepository
 import com.buzbuz.smartautoclicker.core.settings.domain.SettingsRepository
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
 import com.buzbuz.smartautoclicker.core.smart.debugging.domain.DebuggingRepository
 import com.buzbuz.smartautoclicker.feature.qstile.domain.QSTileActionHandler
 import com.buzbuz.smartautoclicker.feature.qstile.domain.QSTileRepository
@@ -97,6 +99,10 @@ class SmartAutoClickerService : AccessibilityService() {
         qualityMetricsMonitor.onServiceConnected()
         actionExecutor.init(this)
 
+        // Lets Shizuku bring this service back if the system disables it.
+        ShizukuBridge.setAccessibilityComponent(ComponentName(this, javaClass).flattenToString())
+        ShizukuBridge.bindIfNeeded()
+
         tileRepository.setTileActionHandler(
             object : QSTileActionHandler {
                 override fun isRunning(): Boolean = localServiceConnection.isServiceStarted()
@@ -146,7 +152,11 @@ class SmartAutoClickerService : AccessibilityService() {
         qualityMetricsMonitor.onServiceForegroundStart()
 
         serviceNotification?.let {
-            startForegroundMediaProjectionServiceCompat(NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID, it)
+            startForegroundServiceCompat(
+                notificationId = NotificationIds.FOREGROUND_SERVICE_NOTIFICATION_ID,
+                notification = it,
+                useMediaProjectionType = !ShizukuBridge.isShizukuCaptureSession,
+            )
         }
         requestFilterKeyEvents(true)
 

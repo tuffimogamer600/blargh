@@ -44,3 +44,7 @@
     public static int d(...);
     public static int v(...);
 }
+
+# Shizuku: the user service is instantiated by name by Shizuku, in another process.
+-keep class com.buzbuz.smartautoclicker.core.shizuku.** { *; }
+-keep class rikka.shizuku.** { *; }

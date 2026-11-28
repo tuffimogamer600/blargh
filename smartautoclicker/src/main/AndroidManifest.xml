@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Needed to use the media projection with SmartAutoClickerService. Starting with SDK 34 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <!-- Needed to run as a foreground service when the screen is captured with Shizuku (no media projection). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <!-- Needed to display the overlay_menu over other apps -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <!-- Needed to keep the screen active while detecting, only if defined by the user. -->
@@ -53,8 +55,12 @@
         <service
             android:name="${smartAutoClickerService}"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:foregroundServiceType="mediaProjection"
+            android:foregroundServiceType="mediaProjection|specialUse"
             android:exported="true">
+
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Autoclicker overlay running while the screen is captured with Shizuku" />
 
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
