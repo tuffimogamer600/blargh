@@ -83,7 +83,6 @@ internal class ShizukuGesturePlayer {
         var completed = false
         try {
             val startMs = SystemClock.uptimeMillis()
-            var tick = 0L
 
             while (true) {
                 val elapsedMs = SystemClock.uptimeMillis() - startMs
@@ -98,7 +97,7 @@ internal class ShizukuGesturePlayer {
                     lastPositions[finger] = position
                 }
 
-                fingers.forEachIndexed { index, finger ->
+                for ((index, finger) in fingers.withIndex()) {
                     when (states[index]) {
                         FingerState.WAITING -> if (elapsedMs >= finger.downMs) {
                             add(index, TouchProtocol.ACTION_DOWN, finger.positionAt(elapsedMs))
@@ -127,9 +126,26 @@ internal class ShizukuGesturePlayer {
 
                 if (elapsedMs >= gestureEndMs && states.none { it == FingerState.WAITING || it == FingerState.DOWN }) break
 
-                tick++
-                val waitMs = (startMs + tick * FRAME_INTERVAL_MS) - SystemClock.uptimeMillis()
-                delay(waitMs.coerceAtLeast(1L))
+                // Sleep until the next thing to do: a finger going down or up, or the next position of a moving
+                // finger. A tap is not stretched to a whole frame, it lasts as long as its configured duration.
+                var nextMs = gestureEndMs
+                for ((index, finger) in fingers.withIndex()) {
+                    when (states[index]) {
+                        FingerState.WAITING -> nextMs = minOf(nextMs, finger.downMs)
+                        FingerState.DOWN -> {
+                            nextMs = minOf(nextMs, finger.upMs)
+                            val segment = finger.segmentAt(elapsedMs)
+                            if (segment != null) {
+                                nextMs = if (segment.from != segment.to) minOf(nextMs, elapsedMs + FRAME_INTERVAL_MS)
+                                else minOf(nextMs, segment.endMs)
+                            }
+                        }
+                        FingerState.HELD, FingerState.DONE -> Unit
+                    }
+                }
+
+                val wakeUpMs = maxOf(nextMs, elapsedMs + 1)
+                delay((startMs + wakeUpMs - SystemClock.uptimeMillis()).coerceAtLeast(0L))
             }
 
             val heldIndex = states.indexOfFirst { it == FingerState.HELD }
@@ -183,6 +199,6 @@ internal class ShizukuGesturePlayer {
     private enum class FingerState { WAITING, DOWN, HELD, DONE }
 }
 
-/** Time between two frames of touch events. */
+/** Time between two positions of a moving finger. */
 private const val FRAME_INTERVAL_MS = 8L
 private const val TAG = "ShizukuGesturePlayer"

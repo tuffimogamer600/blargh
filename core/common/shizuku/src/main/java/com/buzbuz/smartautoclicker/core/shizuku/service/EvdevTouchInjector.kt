@@ -96,6 +96,11 @@ internal class EvdevTouchInjector private constructor(
             }
         }
 
+        // Android treats every pointer as hovering while BTN_TOUCH is 0. It must be 1 as long as one of our pointers is
+        // down (the kernel ignores the write if the touchscreen already set it), but we must NEVER write a 0 ourselves:
+        // it would turn the finger of the user, if it is down, into a hovering one and cancel his drag.
+        if (pointers.isNotEmpty() && device.hasBtnTouch) put(EV_KEY, BTN_TOUCH, 1)
+
         put(EV_SYN, SYN_REPORT, 0)
         flush()
     }
@@ -110,7 +115,6 @@ internal class EvdevTouchInjector private constructor(
             put(EV_ABS, ABS_MT_TRACKING_ID, -1)
         }
         pointers.clear()
-        if (device.hasBtnTouch) put(EV_KEY, BTN_TOUCH, 0)
         put(EV_SYN, SYN_REPORT, 0)
         flush()
     }
@@ -159,7 +163,6 @@ internal class EvdevTouchInjector private constructor(
 
         put(EV_ABS, ABS_MT_SLOT, pointer.slot)
         put(EV_ABS, ABS_MT_TRACKING_ID, -1)
-        if (pointers.isEmpty() && device.hasBtnTouch) put(EV_KEY, BTN_TOUCH, 0)
     }
 
     private fun allocateSlot(): Int? {
