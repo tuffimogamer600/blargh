@@ -23,7 +23,6 @@ import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Looper
-import android.os.Process
 import android.util.Log
 
 /**
@@ -36,6 +35,7 @@ import android.util.Log
 internal object ServiceEnvironment {
 
     const val SHELL_PACKAGE = "com.android.shell"
+    private const val SHELL_UID = 2000
 
     private var prepared = false
 
@@ -100,7 +100,7 @@ internal object ServiceEnvironment {
 
         override fun getAttributionSource(): AttributionSource =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                AttributionSource.Builder(Process.SHELL_UID).setPackageName(SHELL_PACKAGE).build()
+                AttributionSource.Builder(SHELL_UID).setPackageName(SHELL_PACKAGE).build()
             } else super.getAttributionSource()
     }
 }
