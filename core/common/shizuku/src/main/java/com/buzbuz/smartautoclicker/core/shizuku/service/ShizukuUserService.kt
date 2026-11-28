@@ -40,6 +40,10 @@ class ShizukuUserService : IShizukuUserService.Stub() {
     private val mirrorDisplay = MirrorDisplay()
     private val watchdog = AccessibilityWatchdog()
 
+    init {
+        Log.i(TAG, "ShizukuUserService created, pid=" + android.os.Process.myPid() + " uid=" + android.os.Process.myUid())
+    }
+
     override fun destroy() {
         Log.i(TAG, "destroy")
         watchdog.stop()

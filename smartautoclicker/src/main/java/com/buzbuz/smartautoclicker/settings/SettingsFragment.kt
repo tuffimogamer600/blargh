@@ -144,7 +144,7 @@ class SettingsFragment : Fragment() {
                         startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                     !state.permissionGranted -> ShizukuBridge.requestPermission()
-                    else -> ShizukuBridge.bindIfNeeded()
+                    else -> ShizukuBridge.retryBind()
                 }
             }
         }
@@ -185,6 +185,7 @@ class SettingsFragment : Fragment() {
         viewBinding.fieldShizukuSystemInput.setChecked(settings.useSystemInput)
         viewBinding.fieldShizukuCapture.setChecked(settings.captureEnabled)
         viewBinding.fieldShizukuWatchdog.setChecked(settings.watchdogEnabled)
+        updateShizukuState(ShizukuBridge.state.value)
     }
 
     private fun updateShizukuState(state: ShizukuState) {
@@ -195,8 +196,13 @@ class SettingsFragment : Fragment() {
                 !state.binderAlive -> R.string.field_shizuku_status_not_running
                 !state.permissionGranted -> R.string.field_shizuku_status_no_permission
                 state.serviceConnected -> R.string.field_shizuku_status_connected
+                state.isBinding -> R.string.field_shizuku_status_binding
                 else -> R.string.field_shizuku_status_ready
             }))
+            if (state.permissionGranted && !state.serviceConnected && !state.isBinding &&
+                ShizukuBridge.settings.value.touchEnabled) {
+                append("\n").append(context.getString(R.string.field_shizuku_status_helper_down))
+            }
             state.touchInfo?.let { append("\n").append(context.getString(R.string.field_shizuku_status_touch, it)) }
             state.lastError?.let { append("\n").append(context.getString(R.string.field_shizuku_status_error, it)) }
         }

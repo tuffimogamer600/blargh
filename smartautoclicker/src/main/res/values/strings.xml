@@ -161,6 +161,8 @@
     <string name="field_shizuku_status_not_running">Shizuku is not running. Start it, then tap here to open it.</string>
     <string name="field_shizuku_status_no_permission">Permission not granted. Tap here to grant it.</string>
     <string name="field_shizuku_status_ready">Shizuku is ready.</string>
+    <string name="field_shizuku_status_binding">Starting the Shizuku helper…</string>
+    <string name="field_shizuku_status_helper_down">Click with Shizuku is on but the helper isn\'t running: clicks still use the accessibility service. Tap here to retry.</string>
     <string name="field_shizuku_status_connected">Connected to Shizuku.</string>
     <string name="field_shizuku_status_touch">Touch injection: %1$s</string>
     <string name="field_shizuku_status_error">Error: %1$s</string>

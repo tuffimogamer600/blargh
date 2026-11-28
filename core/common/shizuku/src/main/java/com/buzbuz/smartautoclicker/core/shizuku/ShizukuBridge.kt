@@ -25,7 +25,10 @@ import android.content.pm.PackageManager
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.DeadObjectException
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.Surface
@@ -51,6 +54,8 @@ data class ShizukuState(
     val binderAlive: Boolean = false,
     val permissionGranted: Boolean = false,
     val serviceConnected: Boolean = false,
+    /** True while waiting for Shizuku to start the helper process. */
+    val isBinding: Boolean = false,
     /** Description of the touch backend in use, once initialized. */
     val touchInfo: String? = null,
     val lastError: String? = null,
@@ -88,6 +93,8 @@ object ShizukuBridge {
     @Volatile
     private var service: IShizukuUserService? = null
     private var isBinding = false
+    private var bindStartedAtMs = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var touchReady = false
     private var serviceLostListener: (() -> Unit)? = null
 
@@ -116,12 +123,29 @@ object ShizukuBridge {
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             isBinding = false
-            if (binder == null || !binder.pingBinder()) return
+            _state.value = _state.value.copy(isBinding = false)
+            if (binder == null || !binder.pingBinder()) {
+                _state.value = _state.value.copy(lastError = "Shizuku gave a dead helper connection")
+                return
+            }
 
             Log.i(TAG, "Shizuku user service connected")
             val connected = IShizukuUserService.Stub.asInterface(binder)
             service = connected
             executor.execute { onServiceReady(connected) }
+        }
+
+        override fun onNullBinding(name: ComponentName?) {
+            Log.w(TAG, "Shizuku user service returned no binder")
+            isBinding = false
+            _state.value = _state.value.copy(isBinding = false, lastError = "The helper process returned no connection")
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            Log.w(TAG, "Shizuku user service binding died")
+            isBinding = false
+            _state.value = _state.value.copy(isBinding = false, lastError = "The helper process died while starting")
+            onServiceLost()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -239,26 +263,62 @@ object ShizukuBridge {
     }
 
     /** Bind the user service if Shizuku is ready and a feature needs it. */
-    fun bindIfNeeded() {
+    fun bindIfNeeded() = bind(force = false)
+
+    /** Start again the helper process, even if a previous attempt seems to be stuck. */
+    fun retryBind() = bind(force = true)
+
+    private fun createServiceArgs(context: Context): Shizuku.UserServiceArgs =
+        Shizuku.UserServiceArgs(ComponentName(context.packageName, ShizukuUserService::class.java.name))
+            .daemon(true)
+            .processNameSuffix("klickr")
+            .debuggable(false)
+            .version(getServiceVersion(context))
+
+    private fun bind(force: Boolean) {
         val context = appContext ?: return
         refreshState()
 
         val current = _state.value
-        if (!current.permissionGranted || service != null || isBinding || !isAnyFeatureEnabled()) return
+        if (!current.permissionGranted || service != null || !isAnyFeatureEnabled()) return
+
+        if (isBinding) {
+            val waitedMs = SystemClock.uptimeMillis() - bindStartedAtMs
+            if (!force && waitedMs < BIND_TIMEOUT_MS) return
+
+            // The previous attempt never answered: remove it (and the stuck helper, if any) before trying again.
+            Log.w(TAG, "Previous bind attempt got no answer after $waitedMs ms, trying again")
+            try {
+                Shizuku.unbindUserService(createServiceArgs(context), serviceConnection, true)
+            } catch (ex: Throwable) {
+                Log.w(TAG, "Can't unbind the stuck helper", ex)
+            }
+            isBinding = false
+        }
 
         isBinding = true
+        bindStartedAtMs = SystemClock.uptimeMillis()
+        _state.value = _state.value.copy(isBinding = true, lastError = null)
+
         try {
-            val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, ShizukuUserService::class.java.name))
-                .daemon(true)
-                .processNameSuffix("klickr")
-                .debuggable(false)
-                .version(getServiceVersion(context))
-            Shizuku.bindUserService(args, serviceConnection)
+            Shizuku.bindUserService(createServiceArgs(context), serviceConnection)
         } catch (ex: Throwable) {
             isBinding = false
             Log.e(TAG, "Can't bind the Shizuku user service", ex)
-            _state.value = _state.value.copy(lastError = ex.message)
+            _state.value = _state.value.copy(isBinding = false, lastError = ex.toString())
+            return
         }
+
+        mainHandler.postDelayed({
+            if (isBinding && service == null) {
+                Log.w(TAG, "Shizuku didn't start the helper process in time")
+                isBinding = false
+                _state.value = _state.value.copy(
+                    isBinding = false,
+                    lastError = "Shizuku didn't start the helper process (no answer after ${BIND_TIMEOUT_MS / 1000}s)",
+                )
+            }
+        }, BIND_TIMEOUT_MS)
     }
 
     /** The daemon keeps running across app updates, unless this changes. */
@@ -426,5 +486,6 @@ private const val KEY_A11Y_COMPONENT = "a11y_component"
 
 private const val REQUEST_CODE_PERMISSION = 4242
 private const val SERVICE_WAIT_STEP_MS = 50L
+private const val BIND_TIMEOUT_MS = 10_000L
 private const val WATCHDOG_INTERVAL_MS = 5_000L
 private const val TAG = "ShizukuBridge"
