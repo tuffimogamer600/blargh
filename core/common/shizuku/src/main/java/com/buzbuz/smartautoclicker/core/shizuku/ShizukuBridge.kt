@@ -34,6 +34,9 @@ import android.view.Display
 import android.view.Surface
 import com.buzbuz.smartautoclicker.core.shizuku.service.ShizukuUserService
 import com.buzbuz.smartautoclicker.core.shizuku.service.TouchProtocol
+import com.buzbuz.smartautoclicker.core.shizuku.touch.EvdevTouchInjector
+import com.buzbuz.smartautoclicker.core.shizuku.touch.SystemInputTouchInjector
+import com.buzbuz.smartautoclicker.core.shizuku.touch.TouchInjector
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,18 +56,24 @@ data class ShizukuSettings(
 data class ShizukuState(
     val binderAlive: Boolean = false,
     val permissionGranted: Boolean = false,
-    val serviceConnected: Boolean = false,
-    /** True while waiting for Shizuku to start the helper process. */
-    val isBinding: Boolean = false,
-    /** Description of the touch backend in use, once initialized. */
+    /** Description of the touch backend in use, null if touches can't be injected. */
     val touchInfo: String? = null,
+    /** True if the accessibility watchdog has been started. */
+    val watchdogActive: Boolean = false,
+    /** True if the helper service used for the screen capture is connected. */
+    val captureHelperConnected: Boolean = false,
+    /** True while waiting for Shizuku to start the screen capture helper service. */
+    val captureHelperStarting: Boolean = false,
     val lastError: String? = null,
 )
 
 /**
  * App side of the Shizuku integration.
  *
- * Owns the connection to the [ShizukuUserService] running as the shell user, and the settings of the integration.
+ * Touches and the accessibility watchdog only need the Shizuku permission: commands are run as the shell user through
+ * the Shizuku server. The screen capture needs a helper service started by Shizuku ([ShizukuUserService]), as a Surface
+ * has to be handed to a process of the shell user.
+ *
  * It is a process wide object: it has to be reachable from code that isn't created by dependency injection.
  */
 object ShizukuBridge {
@@ -89,67 +98,82 @@ object ShizukuBridge {
 
     private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
-
-    @Volatile
-    private var service: IShizukuUserService? = null
-    private var isBinding = false
-    private var bindStartedAtMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var touchReady = false
-    private var serviceLostListener: (() -> Unit)? = null
 
-    /** Service calls can block (spawning processes), never do them on the main thread. */
+    /** Shell commands can block (spawning processes), never do them on the main thread. */
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "klickr-shizuku").apply { isDaemon = true }
     }
 
+    // Touch
+    @Volatile
+    private var touchInjector: TouchInjector? = null
+    private var touchUsesSystemInput = false
+    private var lastScreenInfo: IntArray? = null
+
+    // Screen capture helper
+    @Volatile
+    private var service: IShizukuUserService? = null
+    private var isBinding = false
+    private var bindStartedAtMs = 0L
+    private var serviceLostListener: (() -> Unit)? = null
+
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         Log.i(TAG, "Shizuku binder received")
         refreshState()
-        bindIfNeeded()
+        onShizukuReady()
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         Log.i(TAG, "Shizuku binder dead")
+        executor.execute { closeTouch() }
         onServiceLost()
+        _state.value = _state.value.copy(watchdogActive = false)
         refreshState()
     }
 
     private val permissionResultListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
         refreshState()
-        bindIfNeeded()
+        onShizukuReady()
     }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             isBinding = false
-            _state.value = _state.value.copy(isBinding = false)
             if (binder == null || !binder.pingBinder()) {
-                _state.value = _state.value.copy(lastError = "Shizuku gave a dead helper connection")
+                _state.value = _state.value.copy(
+                    captureHelperStarting = false,
+                    lastError = "Shizuku gave a dead screen capture helper connection",
+                )
                 return
             }
 
-            Log.i(TAG, "Shizuku user service connected")
-            val connected = IShizukuUserService.Stub.asInterface(binder)
-            service = connected
-            executor.execute { onServiceReady(connected) }
+            Log.i(TAG, "Shizuku capture helper connected")
+            service = IShizukuUserService.Stub.asInterface(binder)
+            _state.value = _state.value.copy(captureHelperConnected = true, captureHelperStarting = false)
         }
 
         override fun onNullBinding(name: ComponentName?) {
-            Log.w(TAG, "Shizuku user service returned no binder")
+            Log.w(TAG, "Shizuku capture helper returned no binder")
             isBinding = false
-            _state.value = _state.value.copy(isBinding = false, lastError = "The helper process returned no connection")
+            _state.value = _state.value.copy(
+                captureHelperStarting = false,
+                lastError = "The screen capture helper returned no connection",
+            )
         }
 
         override fun onBindingDied(name: ComponentName?) {
-            Log.w(TAG, "Shizuku user service binding died")
+            Log.w(TAG, "Shizuku capture helper binding died")
             isBinding = false
-            _state.value = _state.value.copy(isBinding = false, lastError = "The helper process died while starting")
+            _state.value = _state.value.copy(
+                captureHelperStarting = false,
+                lastError = "The screen capture helper died while starting",
+            )
             onServiceLost()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            Log.i(TAG, "Shizuku user service disconnected")
+            Log.i(TAG, "Shizuku capture helper disconnected")
             isBinding = false
             onServiceLost()
         }
@@ -206,19 +230,20 @@ object ShizukuBridge {
             ?.putBoolean(KEY_WATCHDOG, updated.watchdogEnabled)
             ?.apply()
 
-        if (service != null) {
-            executor.execute {
-                if (previous.touchEnabled != updated.touchEnabled || previous.useSystemInput != updated.useSystemInput) {
-                    applyTouch()
-                }
-                if (previous.watchdogEnabled != updated.watchdogEnabled) applyWatchdog()
-            }
-        } else {
-            refreshState()
-            val current = _state.value
-            if (isAnyFeatureEnabled() && current.binderAlive && !current.permissionGranted) requestPermission()
-            bindIfNeeded()
+        refreshState()
+        val current = _state.value
+        if (isAnyFeatureEnabled() && current.binderAlive && !current.permissionGranted) {
+            requestPermission()
+            return
         }
+
+        executor.execute {
+            if (previous.touchEnabled != updated.touchEnabled || previous.useSystemInput != updated.useSystemInput) {
+                applyTouch()
+            }
+            if (previous.watchdogEnabled != updated.watchdogEnabled) applyWatchdog()
+        }
+        if (updated.captureEnabled) bindIfNeeded()
     }
 
     private fun loadSettings(): ShizukuSettings {
@@ -231,7 +256,11 @@ object ShizukuBridge {
         )
     }
 
-    // ---- Connection ----
+    private fun isAnyFeatureEnabled(): Boolean = _settings.value.let {
+        it.touchEnabled || it.captureEnabled || it.watchdogEnabled
+    }
+
+    // ---- Shizuku connection ----
 
     fun requestPermission() {
         try {
@@ -251,26 +280,165 @@ object ShizukuBridge {
             !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         } catch (ignored: Throwable) { false }
 
-        _state.value = _state.value.copy(
-            binderAlive = alive,
-            permissionGranted = granted,
-            serviceConnected = service != null,
-        )
+        _state.value = _state.value.copy(binderAlive = alive, permissionGranted = granted)
     }
 
-    private fun isAnyFeatureEnabled(): Boolean = _settings.value.let {
-        it.touchEnabled || it.captureEnabled || it.watchdogEnabled
+    /** Shizuku is available and the app has its permission: start what the settings ask for. */
+    private fun onShizukuReady() {
+        if (!_state.value.permissionGranted) return
+
+        executor.execute {
+            applyTouch()
+            applyWatchdog()
+        }
+        if (_settings.value.captureEnabled) bindIfNeeded()
     }
 
-    /** Bind the user service if Shizuku is ready and a feature needs it. */
+    /** Start again everything that is enabled, even if a previous attempt failed. */
+    fun retry() {
+        refreshState()
+        if (!_state.value.permissionGranted) return
+
+        _state.value = _state.value.copy(lastError = null)
+        executor.execute {
+            closeTouch()
+            applyTouch()
+            applyWatchdog()
+        }
+        if (_settings.value.captureEnabled) bind(force = true)
+    }
+
+    // ---- Touch ----
+
+    /** Create the touch injector the settings ask for. Called on the executor. */
+    private fun applyTouch() {
+        val current = _settings.value
+        if (!current.touchEnabled || !_state.value.permissionGranted) {
+            closeTouch()
+            return
+        }
+        if (touchInjector != null && touchUsesSystemInput == current.useSystemInput) return
+        closeTouch()
+
+        val problems = mutableListOf<String>()
+        var injector: TouchInjector? = null
+        var description = ""
+
+        if (!current.useSystemInput) {
+            val result = EvdevTouchInjector.create()
+            result.getOrNull()?.let { injector = it; description = it.description }
+            result.exceptionOrNull()?.let { problems += "raw touchscreen: ${describe(it)}" }
+        }
+        if (injector == null) {
+            val result = SystemInputTouchInjector.create()
+            result.getOrNull()?.let { injector = it; description = "system input events" }
+            result.exceptionOrNull()?.let { problems += "system input: ${describe(it)}" }
+        }
+
+        val created = injector
+        if (created == null) {
+            Log.w(TAG, "Touch injection unavailable: $problems")
+            _state.value = _state.value.copy(touchInfo = null, lastError = problems.joinToString("; "))
+            return
+        }
+
+        created.setScreen(0, 0, 0)
+        lastScreenInfo = null
+        touchUsesSystemInput = created is SystemInputTouchInjector
+        touchInjector = created
+
+        val info = if (problems.isEmpty()) description else "$description (${problems.joinToString("; ")})"
+        Log.i(TAG, "Touch backend: $info")
+        _state.value = _state.value.copy(touchInfo = info, lastError = null)
+    }
+
+    private fun closeTouch() {
+        val injector = touchInjector ?: return
+        touchInjector = null
+        lastScreenInfo = null
+        try { injector.close() } catch (ex: Exception) { Log.w(TAG, "Can't close the touch injector", ex) }
+        _state.value = _state.value.copy(touchInfo = null)
+    }
+
+    private fun describe(error: Throwable): String =
+        error.javaClass.simpleName + (error.message?.let { ": $it" } ?: "")
+
+    /** True if gestures should be injected through Shizuku right now. */
+    fun isTouchReady(): Boolean = _settings.value.touchEnabled && touchInjector != null
+
+    /** Tell the injector the current size and rotation of the display, if it changed. */
+    @Suppress("DEPRECATION")
+    fun syncScreen() {
+        val context = appContext ?: return
+        val injector = touchInjector ?: return
+
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return
+        val size = Point().also { display.getRealSize(it) }
+        val info = intArrayOf(size.x, size.y, display.rotation)
+
+        if (lastScreenInfo?.contentEquals(info) == true) return
+        injector.setScreen(info[0], info[1], info[2])
+        lastScreenInfo = info
+    }
+
+    /** Apply a frame of pointer events, see [TouchProtocol]. */
+    fun touch(events: IntArray) {
+        val injector = touchInjector ?: return
+
+        try {
+            injector.apply(events)
+        } catch (ex: Exception) {
+            Log.w(TAG, "Touch injection failed", ex)
+            executor.execute {
+                closeTouch()
+                _state.value = _state.value.copy(lastError = "Touch injection stopped: ${describe(ex)}")
+            }
+        }
+    }
+
+    fun releaseAllTouches() {
+        try {
+            touchInjector?.releaseAll()
+        } catch (ex: Exception) {
+            Log.w(TAG, "Can't release the touches", ex)
+        }
+    }
+
+    // ---- Accessibility service ----
+
+    /** Start or stop the accessibility watchdog, depending on the settings. Called on the executor. */
+    private fun applyWatchdog() {
+        if (!_state.value.permissionGranted) return
+        val component = prefs?.getString(KEY_A11Y_COMPONENT, null)
+
+        try {
+            if (_settings.value.watchdogEnabled && component != null) {
+                AccessibilityWatchdogScript.start(component)
+                _state.value = _state.value.copy(watchdogActive = true)
+            } else {
+                AccessibilityWatchdogScript.stop()
+                _state.value = _state.value.copy(watchdogActive = false)
+            }
+        } catch (ex: Exception) {
+            Log.w(TAG, "Can't update the accessibility watchdog", ex)
+            _state.value = _state.value.copy(watchdogActive = false, lastError = "Watchdog: ${describe(ex)}")
+        }
+    }
+
+    // ---- Screen capture helper ----
+
+    /** True if the screen can be captured with Shizuku, now or once the helper is connected. */
+    fun isCaptureAvailable(): Boolean {
+        refreshState()
+        return _settings.value.captureEnabled && _state.value.permissionGranted
+    }
+
+    /** Bind the screen capture helper if Shizuku is ready and the capture is enabled. */
     fun bindIfNeeded() = bind(force = false)
-
-    /** Start again the helper process, even if a previous attempt seems to be stuck. */
-    fun retryBind() = bind(force = true)
 
     private fun createServiceArgs(context: Context): Shizuku.UserServiceArgs =
         Shizuku.UserServiceArgs(ComponentName(context.packageName, ShizukuUserService::class.java.name))
-            .daemon(true)
+            .daemon(false)
             .processNameSuffix("klickr")
             .debuggable(false)
             .version(getServiceVersion(context))
@@ -280,13 +448,13 @@ object ShizukuBridge {
         refreshState()
 
         val current = _state.value
-        if (!current.permissionGranted || service != null || !isAnyFeatureEnabled()) return
+        if (!current.permissionGranted || service != null || !_settings.value.captureEnabled) return
 
         if (isBinding) {
             val waitedMs = SystemClock.uptimeMillis() - bindStartedAtMs
             if (!force && waitedMs < BIND_TIMEOUT_MS) return
 
-            // The previous attempt never answered: remove it (and the stuck helper, if any) before trying again.
+            // The previous attempt never answered: remove it before trying again.
             Log.w(TAG, "Previous bind attempt got no answer after $waitedMs ms, trying again")
             try {
                 Shizuku.unbindUserService(createServiceArgs(context), serviceConnection, true)
@@ -298,124 +466,47 @@ object ShizukuBridge {
 
         isBinding = true
         bindStartedAtMs = SystemClock.uptimeMillis()
-        _state.value = _state.value.copy(isBinding = true, lastError = null)
+        _state.value = _state.value.copy(captureHelperStarting = true)
 
         try {
             Shizuku.bindUserService(createServiceArgs(context), serviceConnection)
         } catch (ex: Throwable) {
             isBinding = false
-            Log.e(TAG, "Can't bind the Shizuku user service", ex)
-            _state.value = _state.value.copy(isBinding = false, lastError = ex.toString())
+            Log.e(TAG, "Can't bind the Shizuku capture helper", ex)
+            _state.value = _state.value.copy(captureHelperStarting = false, lastError = describe(ex))
             return
         }
 
         mainHandler.postDelayed({
             if (isBinding && service == null) {
-                Log.w(TAG, "Shizuku didn't start the helper process in time")
+                Log.w(TAG, "Shizuku didn't start the capture helper in time")
                 isBinding = false
                 _state.value = _state.value.copy(
-                    isBinding = false,
-                    lastError = "Shizuku didn't start the helper process (no answer after ${BIND_TIMEOUT_MS / 1000}s)",
+                    captureHelperStarting = false,
+                    lastError = "Shizuku didn't start the screen capture helper (no answer after ${BIND_TIMEOUT_MS / 1000}s)",
                 )
             }
         }, BIND_TIMEOUT_MS)
     }
 
-    /** The daemon keeps running across app updates, unless this changes. */
     private fun getServiceVersion(context: Context): Int =
         try {
             (context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000L).toInt()
         } catch (ignored: Exception) { 1 }
 
-    private fun onServiceReady(connected: IShizukuUserService) {
-        touchReady = false
-        lastScreenInfo = null
-        _state.value = _state.value.copy(serviceConnected = true, lastError = null)
-
-        applyTouch()
-        applyWatchdog()
-        Log.i(TAG, "Shizuku service ready: ${safeCall { connected.status }}")
-    }
-
     private fun onServiceLost() {
         service = null
-        touchReady = false
-        lastScreenInfo = null
-        _state.value = _state.value.copy(serviceConnected = false, touchInfo = null)
+        _state.value = _state.value.copy(captureHelperConnected = false, captureHelperStarting = false)
 
         serviceLostListener?.invoke()
     }
 
-    /** Called when the connection to the user service is lost, to stop whatever depends on it. */
+    /** Called when the connection to the capture helper is lost, to stop whatever depends on it. */
     fun setServiceLostListener(listener: (() -> Unit)?) {
         serviceLostListener = listener
     }
 
-    // ---- Touch ----
-
-    private fun applyTouch() {
-        val connected = service ?: return
-        val current = _settings.value
-
-        if (!current.touchEnabled) {
-            safeCall { connected.releaseAllTouches() }
-            touchReady = false
-            _state.value = _state.value.copy(touchInfo = null)
-            return
-        }
-
-        val backend =
-            if (current.useSystemInput) TouchProtocol.BACKEND_SYSTEM_INPUT else TouchProtocol.BACKEND_RAW_TOUCHSCREEN
-        val result = safeCall { connected.initTouch(backend) }
-
-        if (result == null || result.startsWith("ERROR:")) {
-            touchReady = false
-            _state.value = _state.value.copy(touchInfo = null, lastError = result ?: "Shizuku service not responding")
-            Log.w(TAG, "Touch init failed: $result")
-        } else {
-            touchReady = true
-            _state.value = _state.value.copy(touchInfo = result, lastError = null)
-            Log.i(TAG, "Touch backend: $result")
-        }
-    }
-
-    /** True if gestures should be injected through Shizuku right now. */
-    fun isTouchReady(): Boolean = _settings.value.touchEnabled && touchReady && service != null
-
-    private var lastScreenInfo: IntArray? = null
-
-    /** Tell the service the current size and rotation of the display, if it changed. */
-    @Suppress("DEPRECATION")
-    fun syncScreen() {
-        val context = appContext ?: return
-        val connected = service ?: return
-
-        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return
-        val size = Point().also { display.getRealSize(it) }
-        val info = intArrayOf(size.x, size.y, display.rotation)
-
-        if (lastScreenInfo?.contentEquals(info) == true) return
-        if (safeCall { connected.setScreen(info[0], info[1], info[2]) } != null) lastScreenInfo = info
-    }
-
-    /** Apply a frame of pointer events, see [TouchProtocol]. */
-    fun touch(events: IntArray) {
-        safeCall { service?.touch(events) }
-    }
-
-    fun releaseAllTouches() {
-        safeCall { service?.releaseAllTouches() }
-    }
-
-    // ---- Screen capture ----
-
-    /** True if the screen can be captured with Shizuku, now or once the service is connected. */
-    fun isCaptureAvailable(): Boolean {
-        refreshState()
-        return _settings.value.captureEnabled && _state.value.permissionGranted
-    }
-
-    /** Wait for the user service to be connected. */
+    /** Wait for the capture helper to be connected. */
     suspend fun awaitService(timeoutMs: Long): Boolean {
         bindIfNeeded()
 
@@ -429,9 +520,9 @@ object ShizukuBridge {
 
     /** @return null if the mirror display is started, the error otherwise. */
     fun createMirror(width: Int, height: Int, surface: Surface): String? {
-        val connected = service ?: return "Shizuku service not connected"
+        val connected = service ?: return "Shizuku capture helper not connected"
 
-        val result = safeCall { connected.createMirror(width, height, surface) } ?: return "Shizuku service not responding"
+        val result = safeCall { connected.createMirror(width, height, surface) } ?: return "Shizuku capture helper not responding"
         return if (result.isEmpty()) null else result.also {
             Log.e(TAG, "Can't mirror the display: $it")
             _state.value = _state.value.copy(lastError = it)
@@ -446,29 +537,11 @@ object ShizukuBridge {
         safeCall { service?.releaseMirror() }
     }
 
-    // ---- Accessibility service ----
-
-    private fun applyWatchdog() {
-        val connected = service ?: return
-        val component = prefs?.getString(KEY_A11Y_COMPONENT, null)
-
-        if (_settings.value.watchdogEnabled && component != null) {
-            safeCall { connected.startAccessibilityWatchdog(component, WATCHDOG_INTERVAL_MS) }
-        } else {
-            safeCall { connected.stopAccessibilityWatchdog() }
-        }
-    }
-
-    /** Enable the accessibility service right now, if Shizuku is ready. */
-    fun enableAccessibilityServiceNow(flattenedComponent: String) {
-        executor.execute { safeCall { service?.enableAccessibilityService(flattenedComponent) } }
-    }
-
     private fun <T> safeCall(block: () -> T): T? =
         try {
             block()
         } catch (ex: DeadObjectException) {
-            Log.w(TAG, "Shizuku service died", ex)
+            Log.w(TAG, "Shizuku capture helper died", ex)
             onServiceLost()
             null
         } catch (ex: Exception) {
@@ -487,5 +560,4 @@ private const val KEY_A11Y_COMPONENT = "a11y_component"
 private const val REQUEST_CODE_PERMISSION = 4242
 private const val SERVICE_WAIT_STEP_MS = 50L
 private const val BIND_TIMEOUT_MS = 10_000L
-private const val WATCHDOG_INTERVAL_MS = 5_000L
 private const val TAG = "ShizukuBridge"

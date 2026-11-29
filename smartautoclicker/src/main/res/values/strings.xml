@@ -162,7 +162,12 @@
     <string name="field_shizuku_status_no_permission">Permission not granted. Tap here to grant it.</string>
     <string name="field_shizuku_status_ready">Shizuku is ready.</string>
     <string name="field_shizuku_status_binding">Starting the Shizuku helper…</string>
-    <string name="field_shizuku_status_helper_down">Click with Shizuku is on but the helper isn\'t running: clicks still use the accessibility service. Tap here to retry.</string>
+    <string name="field_shizuku_status_helper_down">Click with Shizuku is on but touch injection isn\'t active: clicks still use the accessibility service. Tap here to retry.</string>
+    <string name="field_shizuku_status_watchdog_on">Accessibility watchdog: running</string>
+    <string name="field_shizuku_status_watchdog_off">Accessibility watchdog: not running</string>
+    <string name="field_shizuku_status_capture_connected">Screen capture helper: connected</string>
+    <string name="field_shizuku_status_capture_starting">Screen capture helper: starting…</string>
+    <string name="field_shizuku_status_capture_down">Screen capture helper: not running</string>
     <string name="field_shizuku_status_connected">Connected to Shizuku.</string>
     <string name="field_shizuku_status_touch">Touch injection: %1$s</string>
     <string name="field_shizuku_status_error">Error: %1$s</string>

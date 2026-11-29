@@ -144,7 +144,7 @@ class SettingsFragment : Fragment() {
                         startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
                     !state.permissionGranted -> ShizukuBridge.requestPermission()
-                    else -> ShizukuBridge.retryBind()
+                    else -> ShizukuBridge.retry()
                 }
             }
         }
@@ -190,20 +190,35 @@ class SettingsFragment : Fragment() {
 
     private fun updateShizukuState(state: ShizukuState) {
         val context = requireContext()
+        val settings = ShizukuBridge.settings.value
 
         val status = buildString {
             append(context.getString(when {
                 !state.binderAlive -> R.string.field_shizuku_status_not_running
                 !state.permissionGranted -> R.string.field_shizuku_status_no_permission
-                state.serviceConnected -> R.string.field_shizuku_status_connected
-                state.isBinding -> R.string.field_shizuku_status_binding
                 else -> R.string.field_shizuku_status_ready
             }))
-            if (state.permissionGranted && !state.serviceConnected && !state.isBinding &&
-                ShizukuBridge.settings.value.touchEnabled) {
-                append("\n").append(context.getString(R.string.field_shizuku_status_helper_down))
+
+            if (state.permissionGranted) {
+                state.touchInfo?.let { append("\n").append(context.getString(R.string.field_shizuku_status_touch, it)) }
+                if (settings.touchEnabled && state.touchInfo == null) {
+                    append("\n").append(context.getString(R.string.field_shizuku_status_helper_down))
+                }
+                if (settings.watchdogEnabled) {
+                    append("\n").append(context.getString(
+                        if (state.watchdogActive) R.string.field_shizuku_status_watchdog_on
+                        else R.string.field_shizuku_status_watchdog_off
+                    ))
+                }
+                if (settings.captureEnabled) {
+                    append("\n").append(context.getString(when {
+                        state.captureHelperConnected -> R.string.field_shizuku_status_capture_connected
+                        state.captureHelperStarting -> R.string.field_shizuku_status_capture_starting
+                        else -> R.string.field_shizuku_status_capture_down
+                    }))
+                }
             }
-            state.touchInfo?.let { append("\n").append(context.getString(R.string.field_shizuku_status_touch, it)) }
+
             state.lastError?.let { append("\n").append(context.getString(R.string.field_shizuku_status_error, it)) }
         }
 

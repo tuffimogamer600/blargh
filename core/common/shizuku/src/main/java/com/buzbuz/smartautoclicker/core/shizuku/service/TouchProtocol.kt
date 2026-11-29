@@ -28,12 +28,3 @@ object TouchProtocol {
     const val BACKEND_RAW_TOUCHSCREEN = 0
     const val BACKEND_SYSTEM_INPUT = 1
 }
-
-/** Applies batches of pointer events. */
-internal interface TouchInjector {
-    /** Apply the events of one frame. See [TouchProtocol]. */
-    fun apply(events: IntArray)
-    fun setScreen(width: Int, height: Int, rotation: Int)
-    fun releaseAll()
-    fun close()
-}

@@ -33,4 +33,5 @@ dependencies {
 
     api(libs.rikka.shizuku.api)
     implementation(libs.rikka.shizuku.provider)
+    implementation(libs.lsposed.hiddenapibypass)
 }
