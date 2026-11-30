@@ -274,3 +274,13 @@ class DisplayRecorder @Inject internal constructor(
         isShizukuMirrorActive = true
     }
 }
+
+/** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */
+private const val SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS = 2000L
+/** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */
+private const val SCREEN_CAPTURE_VALIDATION_TIMEOUT_MS = 2000L
+/** Polling interval between frame acquisition attempts during screen capture validation, in milliseconds. */
+private const val SCREEN_CAPTURE_VALIDATION_RETRY_DELAY_MS = 20L
+
+/** Tag for logs. */
+private const val TAG = "DisplayRecorder"
