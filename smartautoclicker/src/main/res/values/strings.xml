@@ -161,14 +161,11 @@
     <string name="field_shizuku_status_not_running">Shizuku is not running. Start it, then tap here to open it.</string>
     <string name="field_shizuku_status_no_permission">Permission not granted. Tap here to grant it.</string>
     <string name="field_shizuku_status_ready">Shizuku is ready.</string>
-    <string name="field_shizuku_status_binding">Starting the Shizuku helper…</string>
     <string name="field_shizuku_status_helper_down">Click with Shizuku is on but touch injection isn\'t active: clicks still use the accessibility service. Tap here to retry.</string>
     <string name="field_shizuku_status_watchdog_on">Accessibility watchdog: running</string>
     <string name="field_shizuku_status_watchdog_off">Accessibility watchdog: not running</string>
-    <string name="field_shizuku_status_capture_connected">Screen capture helper: connected</string>
-    <string name="field_shizuku_status_capture_starting">Screen capture helper: starting…</string>
-    <string name="field_shizuku_status_capture_down">Screen capture helper: not running</string>
-    <string name="field_shizuku_status_connected">Connected to Shizuku.</string>
+    <string name="field_shizuku_status_capture_active">Screen capture: running</string>
+    <string name="field_shizuku_status_capture_idle">Screen capture: starts with the next detection scenario</string>
     <string name="field_shizuku_status_touch">Touch injection: %1$s</string>
     <string name="field_shizuku_status_error">Error: %1$s</string>
     <string name="field_shizuku_touch_title">Click with Shizuku</string>
@@ -176,7 +173,7 @@
     <string name="field_shizuku_system_input_title">Use system input events</string>
     <string name="field_shizuku_system_input_desc">Inject Android input events instead of writing raw touchscreen events. Try this if the raw touchscreen mode doesn\'t work on your device. Might not allow touching the screen at the same time on Android 13 and below.</string>
     <string name="field_shizuku_capture_title">Capture the screen with Shizuku</string>
-    <string name="field_shizuku_capture_desc">Record the screen for the image detection through Shizuku. The screen recording permission is no longer requested. Requires Android 11 or newer.</string>
+    <string name="field_shizuku_capture_desc">Capture the screen for the image detection with the screencap command, run through Shizuku. The screen recording permission is no longer requested. Slower than the normal recording (a few images per second).</string>
     <string name="field_shizuku_watchdog_title">Keep the accessibility service enabled</string>
     <string name="field_shizuku_watchdog_desc">Shizuku checks every few seconds that the accessibility service is enabled, and enables it again if Android disabled it.</string>
 

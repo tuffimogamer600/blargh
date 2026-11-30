@@ -25,6 +25,9 @@ import android.media.ImageReader
 import android.util.Log
 import android.view.Surface
 import com.buzbuz.smartautoclicker.core.bitmaps.BitmapRepository
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import javax.inject.Inject
 
 
@@ -43,17 +46,28 @@ internal class ImageReaderProxy @Inject constructor(
      */
     private var copyImageRow: IntArray? = null
 
+    /** True if the frames come from the Shizuku screencap stream instead of the [imageReader]. */
+    private var screencapMode: Boolean = false
+    private var screencapSequence: Long = 0L
+
     val surface: Surface
         get() = imageReader!!.surface
 
+    fun setScreencapMode(enabled: Boolean) {
+        screencapMode = enabled
+        screencapSequence = 0L
+    }
+
     fun resize(size: Point) {
         lastFrame = null
+        screencapSequence = 0L
         copyImageRow = IntArray(size.x)
         imageReader?.close()
         imageReader = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 2)
     }
 
     fun close() {
+        screencapMode = false
         imageReader?.close()
         imageReader = null
         lastFrame = null
@@ -61,6 +75,8 @@ internal class ImageReaderProxy @Inject constructor(
     }
 
     fun getLastFrame(): Bitmap? {
+        if (screencapMode) return getScreencapFrame()
+
         val reader = imageReader ?: run {
             Log.e(TAG, "Can't get last frame, ImageReader is null")
             return null
@@ -77,6 +93,35 @@ internal class ImageReaderProxy @Inject constructor(
             Log.e(TAG, "Failed to lock image buffer", rtEx)
             throw ScreenCaptureException(rtEx)
         }
+    }
+
+    /** Latest frame of the Shizuku screencap stream, or the last one if there is no new one. */
+    private fun getScreencapFrame(): Bitmap? {
+        screencapSequence = ShizukuBridge.readScreenFrame(screencapSequence) { frame ->
+            val bitmap = bitmapRepository.getDisplayRecorderBitmap(frame.width, frame.height)
+
+            if (frame.rowBytes == frame.width * 4) {
+                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(frame.data, 0, frame.rowBytes * frame.height))
+            } else {
+                val pixels = ByteBuffer.wrap(frame.data).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+                val row = IntArray(frame.width)
+                for (y in 0 until frame.height) {
+                    pixels.position((y * frame.rowBytes) / 4)
+                    pixels.get(row)
+                    // ABGR -> ARGB (swap R & B)
+                    for (i in row.indices) {
+                        row[i] = (row[i] and 0xFF00FF00.toInt()) or
+                                ((row[i] and 0x00FF0000) ushr 16) or
+                                ((row[i] and 0x000000FF) shl 16)
+                    }
+                    bitmap.setPixels(row, 0, frame.width, 0, y, frame.width, 1)
+                }
+            }
+
+            lastFrame = bitmap
+        }
+
+        return lastFrame
     }
 
     private fun Image.toBitmap(): Bitmap {

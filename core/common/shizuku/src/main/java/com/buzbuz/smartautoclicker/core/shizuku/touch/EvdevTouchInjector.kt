@@ -252,15 +252,28 @@ internal class EvdevTouchInjector private constructor(
                 ?: error("no multitouch (protocol B) touchscreen found")
             val device = parsed.toTouchDevice()
 
-            // cat copies what we write to its input into the node, like sendevent does.
-            val writer = ShizukuShell.spawn("sh", "-c", "exec cat > ${device.path}")
-            Thread.sleep(WRITER_START_CHECK_MS)
-            if (!writer.isRunning()) {
+            // cat copies what we write to its input into the node, like sendevent does. The node can be opened in
+            // several ways (sendevent opens it for reading and writing, without creating it): some devices only
+            // allow some of them.
+            val attempts = listOf(
+                "exec cat > ${device.path}",
+                "exec 3<>${device.path}; exec cat >&3",
+            )
+
+            val errors = mutableListOf<String>()
+            for (command in attempts) {
+                val writer = ShizukuShell.spawn("sh", "-c", command)
+                Thread.sleep(WRITER_START_CHECK_MS)
+
+                if (writer.isRunning()) {
+                    return@runCatching EvdevTouchInjector(device, writer.outputStream, writer).also { it.cleanupSlots() }
+                }
+
                 val reason = writer.errorStream.bufferedReader().use { it.readText() }.trim()
-                error("can't write to ${device.path}: $reason")
+                errors += "[$command] $reason"
             }
 
-            EvdevTouchInjector(device, writer.outputStream, writer).also { it.cleanupSlots() }
+            error("can't write to ${device.path}: ${errors.joinToString(" ")}")
         }
 
         private fun Process.isRunning(): Boolean =

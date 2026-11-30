@@ -21,10 +21,6 @@ plugins {
 
 android {
     namespace = "com.buzbuz.smartautoclicker.core.shizuku"
-
-    buildFeatures {
-        aidl = true
-    }
 }
 
 dependencies {

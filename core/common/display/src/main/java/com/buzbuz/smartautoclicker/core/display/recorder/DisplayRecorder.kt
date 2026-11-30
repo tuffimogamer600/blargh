@@ -30,7 +30,9 @@ import androidx.annotation.MainThread
 import androidx.annotation.WorkerThread
 import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -142,10 +144,13 @@ class DisplayRecorder @Inject internal constructor(
 
     suspend fun resizeDisplay(displaySize: Point): Unit = mutex.withLock {
         if (isShizukuMirrorActive) {
-            Log.i(TAG, "Resizing Shizuku mirror display to $displaySize")
+            Log.i(TAG, "Restarting Shizuku screen capture for display size $displaySize")
 
             imageReaderProxy.resize(displaySize)
-            ShizukuBridge.resizeMirror(displaySize.x, displaySize.y, imageReaderProxy.surface)
+            withContext(Dispatchers.IO) {
+                ShizukuBridge.stopScreenCapture()
+                if (ShizukuBridge.startScreenCapture() != null) isShizukuMirrorActive = false
+            }
             return
         }
 
@@ -210,7 +215,7 @@ class DisplayRecorder @Inject internal constructor(
             virtualDisplay = null
         }
         if (isShizukuMirrorActive) {
-            ShizukuBridge.releaseMirror()
+            ShizukuBridge.stopScreenCapture()
             isShizukuMirrorActive = false
         }
         imageReaderProxy.close()
@@ -235,27 +240,20 @@ class DisplayRecorder @Inject internal constructor(
         }
     }
 
-    /** Prepare the capture through Shizuku. No permission is needed, the service just has to be connected. */
-    private suspend fun startShizukuCapture(stoppedListener: () -> Unit) {
+    /** Prepare the capture through Shizuku. No permission is needed, the screen is captured by the shell user. */
+    private fun startShizukuCapture(stoppedListener: () -> Unit) {
         Log.d(TAG, "Start Shizuku screen capture")
 
         isShizukuCapture = true
         stopListener = stoppedListener
 
-        if (!ShizukuBridge.awaitService(SHIZUKU_SERVICE_TIMEOUT_MS)) {
-            Log.e(TAG, "Shizuku service is not available, can't capture the screen")
-            isShizukuCapture = false
-            stoppedListener()
-            return
-        }
-
         ShizukuBridge.setServiceLostListener {
-            Log.w(TAG, "Shizuku service lost")
+            Log.w(TAG, "Shizuku screen capture lost")
             stopListener?.invoke()
         }
     }
 
-    private fun startShizukuScreenRecord(displaySize: Point) {
+    private suspend fun startShizukuScreenRecord(displaySize: Point) {
         if (isShizukuMirrorActive) {
             Log.w(TAG, "Attempting to start screen record while already started.")
             return
@@ -264,7 +262,9 @@ class DisplayRecorder @Inject internal constructor(
         Log.i(TAG, "Start Shizuku screen record with display size $displaySize")
 
         imageReaderProxy.resize(displaySize)
-        val error = ShizukuBridge.createMirror(displaySize.x, displaySize.y, imageReaderProxy.surface)
+        imageReaderProxy.setScreencapMode(true)
+
+        val error = withContext(Dispatchers.IO) { ShizukuBridge.startScreenCapture() }
         if (error != null) {
             // No frame will ever come: the capture validation reports the failure to the user.
             Log.e(TAG, "Can't start the Shizuku screen record: $error")
@@ -274,15 +274,3 @@ class DisplayRecorder @Inject internal constructor(
         isShizukuMirrorActive = true
     }
 }
-
-/** How long to wait for the Shizuku service to be connected when starting the capture, in milliseconds. */
-private const val SHIZUKU_SERVICE_TIMEOUT_MS = 5000L
-/** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */
-private const val SCREEN_CAPTURE_SCREENSHOT_TIMEOUT_MS = 2000L
-/** How long to wait for the first valid frame when validating screen capture support, in milliseconds. */
-private const val SCREEN_CAPTURE_VALIDATION_TIMEOUT_MS = 2000L
-/** Polling interval between frame acquisition attempts during screen capture validation, in milliseconds. */
-private const val SCREEN_CAPTURE_VALIDATION_RETRY_DELAY_MS = 20L
-
-/** Tag for logs. */
-private const val TAG = "DisplayRecorder"

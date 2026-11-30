@@ -101,7 +101,6 @@ class SmartAutoClickerService : AccessibilityService() {
 
         // Lets Shizuku bring this service back if the system disables it.
         ShizukuBridge.setAccessibilityComponent(ComponentName(this, javaClass).flattenToString())
-        ShizukuBridge.bindIfNeeded()
 
         tileRepository.setTileActionHandler(
             object : QSTileActionHandler {

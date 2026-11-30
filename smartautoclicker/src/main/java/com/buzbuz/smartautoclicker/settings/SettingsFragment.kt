@@ -211,11 +211,10 @@ class SettingsFragment : Fragment() {
                     ))
                 }
                 if (settings.captureEnabled) {
-                    append("\n").append(context.getString(when {
-                        state.captureHelperConnected -> R.string.field_shizuku_status_capture_connected
-                        state.captureHelperStarting -> R.string.field_shizuku_status_capture_starting
-                        else -> R.string.field_shizuku_status_capture_down
-                    }))
+                    append("\n").append(context.getString(
+                        if (state.captureActive) R.string.field_shizuku_status_capture_active
+                        else R.string.field_shizuku_status_capture_idle
+                    ))
                 }
             }
 
