@@ -33,22 +33,27 @@ import rikka.shizuku.SystemServiceHelper
  * Injects touches as Android input events, through InputManager.injectInputEvent (what the `input` command does).
  * The calls are made from the app, but executed by the system as the shell user (Shizuku binder wrapper).
  *
- * The events come from a virtual device, not from the touchscreen. Depending on the Android version, the system might
- * not accept them while the user has a finger down: [EvdevTouchInjector] should be preferred for that.
+ * Up to Android 13, the system drops the touch of the user when another input device starts a touch. To avoid that,
+ * the events are sent as coming from the touchscreen itself, and they include the fingers of the user (followed by a
+ * [RealTouchTracker]): for the system, it is the same touch, with an additional finger.
  */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
 internal class SystemInputTouchInjector private constructor(
     private val injectEvent: (InputEvent) -> Unit,
+    private val deviceId: Int,
+    private val tracker: RealTouchTracker?,
+    val description: String,
 ) : TouchInjector {
 
     private class Pointer(val id: Int, var x: Int, var y: Int)
 
-    private val pointers = LinkedHashMap<Int, Pointer>()
-    private var downTime: Long = 0L
+    /** The pointers we put down. */
+    private val ours = LinkedHashMap<Int, Pointer>()
+    private var ourDownTime: Long = 0L
 
     @Synchronized
     override fun setScreen(width: Int, height: Int, rotation: Int) {
-        // Events are expressed in screen pixels of the current rotation, nothing to convert.
+        tracker?.setScreen(width, height, rotation)
     }
 
     @Synchronized
@@ -65,28 +70,21 @@ internal class SystemInputTouchInjector private constructor(
 
             when (action) {
                 TouchProtocol.ACTION_DOWN -> {
-                    val existing = pointers[key]
+                    val existing = ours[key]
                     if (existing != null) {
                         existing.x = x
                         existing.y = y
                         moved = true
                     } else {
-                        val id = (0 until MAX_POINTERS).firstOrNull { candidate -> pointers.values.none { it.id == candidate } }
-                            ?: continue
-                        val now = SystemClock.uptimeMillis()
-                        if (moved) { inject(MotionEvent.ACTION_MOVE, 0, now); moved = false }
+                        val id = allocateId() ?: continue
+                        if (moved) { dispatch(MotionEvent.ACTION_MOVE, null); moved = false }
 
-                        pointers[key] = Pointer(id, x, y)
-                        if (pointers.size == 1) {
-                            downTime = now
-                            inject(MotionEvent.ACTION_DOWN, 0, now)
-                        } else {
-                            inject(pointerAction(MotionEvent.ACTION_POINTER_DOWN, pointers.size - 1), 0, now)
-                        }
+                        ours[key] = Pointer(id, x, y)
+                        dispatch(MotionEvent.ACTION_POINTER_DOWN, key)
                     }
                 }
 
-                TouchProtocol.ACTION_MOVE -> pointers[key]?.let { pointer ->
+                TouchProtocol.ACTION_MOVE -> ours[key]?.let { pointer ->
                     if (pointer.x != x || pointer.y != y) {
                         pointer.x = x
                         pointer.y = y
@@ -95,61 +93,86 @@ internal class SystemInputTouchInjector private constructor(
                 }
 
                 TouchProtocol.ACTION_UP -> {
-                    val index = pointers.keys.indexOf(key)
-                    if (index < 0) continue
+                    if (!ours.containsKey(key)) continue
+                    if (moved) { dispatch(MotionEvent.ACTION_MOVE, null); moved = false }
 
-                    val now = SystemClock.uptimeMillis()
-                    if (moved) { inject(MotionEvent.ACTION_MOVE, 0, now); moved = false }
-
-                    if (pointers.size == 1) inject(MotionEvent.ACTION_UP, 0, now)
-                    else inject(pointerAction(MotionEvent.ACTION_POINTER_UP, index), 0, now)
-                    pointers.remove(key)
+                    dispatch(MotionEvent.ACTION_POINTER_UP, key)
+                    ours.remove(key)
                 }
             }
         }
 
-        if (moved && pointers.isNotEmpty()) inject(MotionEvent.ACTION_MOVE, 0, SystemClock.uptimeMillis())
+        if (moved && ours.isNotEmpty()) dispatch(MotionEvent.ACTION_MOVE, null)
     }
 
     @Synchronized
     override fun releaseAll() {
-        while (pointers.isNotEmpty()) {
-            val now = SystemClock.uptimeMillis()
-            if (pointers.size == 1) {
-                inject(MotionEvent.ACTION_UP, 0, now)
-                pointers.clear()
-            } else {
-                inject(pointerAction(MotionEvent.ACTION_POINTER_UP, 0), 0, now)
-                pointers.remove(pointers.keys.first())
-            }
+        for (key in ours.keys.toList()) {
+            dispatch(MotionEvent.ACTION_POINTER_UP, key)
+            ours.remove(key)
         }
     }
 
     override fun close() {
         try { releaseAll() } catch (ex: Exception) { Log.w(TAG, "Can't release pointers on close", ex) }
+        tracker?.close()
     }
 
-    private fun pointerAction(action: Int, index: Int): Int =
-        action or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    /** Ids the fingers of the user can't have: Android gives the lowest free id to a new finger. */
+    private fun allocateId(): Int? {
+        val realIds = tracker?.currentPointers().orEmpty().map { it.id }.toSet()
+        return (MAX_POINTER_ID downTo 0).firstOrNull { candidate ->
+            candidate !in realIds && ours.values.none { it.id == candidate }
+        }
+    }
 
-    private fun inject(action: Int, flags: Int, eventTime: Long) {
-        val count = pointers.size
-        if (count == 0) return
+    /**
+     * Send the state of every finger: the ones of the user, then ours.
+     * @param pointerAction ACTION_MOVE, or ACTION_POINTER_DOWN / ACTION_POINTER_UP for the pointer [changedKey]
+     */
+    private fun dispatch(pointerAction: Int, changedKey: Int?) {
+        val real = tracker?.currentPointers().orEmpty()
+        val total = real.size + ours.size
+        if (total == 0) return
 
-        val properties = Array(count) { MotionEvent.PointerProperties() }
-        val coords = Array(count) { MotionEvent.PointerCoords() }
-        pointers.values.forEachIndexed { index, pointer ->
-            properties[index].id = pointer.id
+        val properties = Array(total) { MotionEvent.PointerProperties() }
+        val coords = Array(total) { MotionEvent.PointerCoords() }
+
+        fun fill(index: Int, id: Int, x: Float, y: Float) {
+            properties[index].id = id
             properties[index].toolType = MotionEvent.TOOL_TYPE_FINGER
-            coords[index].x = pointer.x.toFloat()
-            coords[index].y = pointer.y.toFloat()
+            coords[index].x = x
+            coords[index].y = y
             coords[index].pressure = 1f
             coords[index].size = 1f
         }
 
+        real.forEachIndexed { index, pointer -> fill(index, pointer.id, pointer.x, pointer.y) }
+        ours.values.forEachIndexed { index, pointer -> fill(real.size + index, pointer.id, pointer.x.toFloat(), pointer.y.toFloat()) }
+
+        val now = SystemClock.uptimeMillis()
+        if (real.isEmpty() && pointerAction == MotionEvent.ACTION_POINTER_DOWN && ours.size == 1) ourDownTime = now
+
+        val action = when (pointerAction) {
+            MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
+
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                val isDown = pointerAction == MotionEvent.ACTION_POINTER_DOWN
+                if (total == 1) {
+                    if (isDown) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP
+                } else {
+                    val index = real.size + ours.keys.indexOf(changedKey)
+                    pointerAction or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                }
+            }
+
+            else -> return
+        }
+
+        val downTime = if (real.isNotEmpty()) tracker?.currentDownTimeMs() ?: now else ourDownTime
         val event = MotionEvent.obtain(
-            downTime, eventTime, action, count, properties, coords,
-            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, flags,
+            downTime, now, action, total, properties, coords,
+            0, 0, 1f, 1f, deviceId, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
         )
         try {
             injectEvent(event)
@@ -172,12 +195,34 @@ internal class SystemInputTouchInjector private constructor(
             val manager = stubClass.getMethod("asInterface", IBinder::class.java).invoke(null, wrapped)
                 ?: error("can't wrap the input service")
             val inject = interfaceClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            val send: (InputEvent) -> Unit = { event -> inject.invoke(manager, event, INJECT_MODE_ASYNC) }
 
-            SystemInputTouchInjector { event -> inject.invoke(manager, event, INJECT_MODE_ASYNC) }
+            // Follow the fingers of the user, to send them along with ours.
+            var tracker: RealTouchTracker? = null
+            var deviceId = 0
+            val description: String = try {
+                val device = EvdevTouchInjector.findTouchscreen()
+                deviceId = findInputDeviceId(device.name) ?: error("Android doesn't list the touchscreen ${device.name}")
+                tracker = RealTouchTracker.create(device)
+                "system input events, merged with your own touches (reading ${device.path})"
+            } catch (ex: Exception) {
+                Log.w(TAG, "Can't follow the touches of the user", ex)
+                deviceId = 0
+                "system input events, NOT merged with your touches (${ex.message}): your own touch can be cut"
+            }
+
+            SystemInputTouchInjector(send, deviceId, tracker, description)
+        }
+
+        private fun findInputDeviceId(name: String): Int? {
+            val devices = InputDevice.getDeviceIds().mapNotNull { InputDevice.getDevice(it) }
+
+            return (devices.firstOrNull { it.name == name }
+                ?: devices.firstOrNull { it.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) })?.id
         }
     }
 }
 
-private const val MAX_POINTERS = 10
+private const val MAX_POINTER_ID = 30
 private const val INJECT_MODE_ASYNC = 0
 private const val TAG = "SystemInputInjector"

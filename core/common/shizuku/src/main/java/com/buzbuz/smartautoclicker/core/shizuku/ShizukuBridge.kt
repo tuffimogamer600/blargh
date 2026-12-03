@@ -97,7 +97,8 @@ object ShizukuBridge {
     // Touch
     @Volatile
     private var touchInjector: TouchInjector? = null
-    private var touchUsesSystemInput = false
+    /** The "use system input" setting the current injector has been created for. */
+    private var touchCreatedForSystemInput = false
     private var lastScreenInfo: IntArray? = null
 
     // Screen capture
@@ -258,21 +259,22 @@ object ShizukuBridge {
             closeTouch()
             return
         }
-        if (touchInjector != null && touchUsesSystemInput == current.useSystemInput) return
+        if (touchInjector != null && touchCreatedForSystemInput == current.useSystemInput) return
         closeTouch()
 
         val problems = mutableListOf<String>()
         var injector: TouchInjector? = null
         var description = ""
+        var rawProblem: String? = null
 
         if (!current.useSystemInput) {
             val result = EvdevTouchInjector.create()
             result.getOrNull()?.let { injector = it; description = it.description }
-            result.exceptionOrNull()?.let { problems += "raw touchscreen: ${describe(it)}" }
+            result.exceptionOrNull()?.let { rawProblem = describe(it); problems += "raw touchscreen: ${describe(it)}" }
         }
         if (injector == null) {
             val result = SystemInputTouchInjector.create()
-            result.getOrNull()?.let { injector = it; description = "system input events" }
+            result.getOrNull()?.let { injector = it; description = it.description }
             result.exceptionOrNull()?.let { problems += "system input: ${describe(it)}" }
         }
 
@@ -285,10 +287,14 @@ object ShizukuBridge {
 
         created.setScreen(0, 0, 0)
         lastScreenInfo = null
-        touchUsesSystemInput = created is SystemInputTouchInjector
+        touchCreatedForSystemInput = current.useSystemInput
         touchInjector = created
 
-        val info = if (problems.isEmpty()) description else "$description (${problems.joinToString("; ")})"
+        val info = when {
+            current.useSystemInput -> "$description (chosen in the settings)"
+            rawProblem != null -> "$description (raw touchscreen unavailable: $rawProblem)"
+            else -> description
+        }
         Log.i(TAG, "Touch backend: $info")
         _state.value = _state.value.copy(touchInfo = info, lastError = null)
     }

@@ -246,11 +246,16 @@ internal class EvdevTouchInjector private constructor(
          * Find the touchscreen and open it.
          * @return the injector, or a description of why it can't be used.
          */
-        fun create(): Result<EvdevTouchInjector> = runCatching {
+        /** Find the multitouch touchscreen. Reading its node is allowed to the shell, writing to it might not be. */
+        fun findTouchscreen(): TouchDevice {
             val devices = parseDevices(ShizukuShell.exec("getevent -lp"))
             val parsed = devices.firstOrNull { it.isDirect } ?: devices.firstOrNull()
                 ?: error("no multitouch (protocol B) touchscreen found")
-            val device = parsed.toTouchDevice()
+            return parsed.toTouchDevice()
+        }
+
+        fun create(): Result<EvdevTouchInjector> = runCatching {
+            val device = findTouchscreen()
 
             // cat copies what we write to its input into the node, like sendevent does. The node can be opened in
             // several ways (sendevent opens it for reading and writing, without creating it): some devices only
@@ -273,6 +278,12 @@ internal class EvdevTouchInjector private constructor(
                 errors += "[$command] $reason"
             }
 
+            if (errors.all { it.contains("Permission denied") }) {
+                error(
+                    "the phone doesn't let the shell write to ${device.path} (SELinux policy, Permission denied): " +
+                            "it needs root"
+                )
+            }
             error("can't write to ${device.path}: ${errors.joinToString(" ")}")
         }
 

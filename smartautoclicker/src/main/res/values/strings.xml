@@ -171,7 +171,7 @@
     <string name="field_shizuku_touch_title">Click with Shizuku</string>
     <string name="field_shizuku_touch_desc">Send the clicks and gestures as real touches through Shizuku instead of the accessibility service. You can keep using the screen (joysticks, ...) while the auto clicker is clicking.</string>
     <string name="field_shizuku_system_input_title">Use system input events</string>
-    <string name="field_shizuku_system_input_desc">Inject Android input events instead of writing raw touchscreen events. Try this if the raw touchscreen mode doesn\'t work on your device. Might not allow touching the screen at the same time on Android 13 and below.</string>
+    <string name="field_shizuku_system_input_desc">Inject Android input events instead of writing raw touchscreen events. Your own touches are followed and sent along with the ones of the auto clicker, so you can keep touching the screen. Used automatically when the raw touchscreen mode isn\'t allowed on your phone.</string>
     <string name="field_shizuku_capture_title">Capture the screen with Shizuku</string>
     <string name="field_shizuku_capture_desc">Capture the screen for the image detection with the screencap command, run through Shizuku. The screen recording permission is no longer requested. Slower than the normal recording (a few images per second).</string>
     <string name="field_shizuku_watchdog_title">Keep the accessibility service enabled</string>
