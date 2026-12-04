@@ -287,8 +287,9 @@ internal class EvdevTouchInjector private constructor(
             error("can't write to ${device.path}: ${errors.joinToString(" ")}")
         }
 
+        /** Shizuku's remote process throws an IllegalStateException (not the usual exception) while it is running. */
         private fun Process.isRunning(): Boolean =
-            try { exitValue(); false } catch (ignored: IllegalThreadStateException) { true }
+            try { exitValue(); false } catch (ignored: RuntimeException) { true }
 
         private data class ParsedDevice(
             var path: String = "",

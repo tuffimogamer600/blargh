@@ -208,11 +208,18 @@ internal class RealTouchTracker private constructor(
         fun create(device: EvdevTouchInjector.TouchDevice): RealTouchTracker {
             val process = ShizukuShell.spawn("sh", "-c", "exec cat ${device.path}")
 
-            Thread.sleep(START_CHECK_MS)
-            val exited = try { process.exitValue(); true } catch (ignored: IllegalThreadStateException) { false }
-            if (exited) {
-                val reason = process.errorStream.bufferedReader().use { it.readText() }.trim()
-                error("can't read ${device.path}: $reason")
+            try {
+                Thread.sleep(START_CHECK_MS)
+
+                // Shizuku's remote process throws an IllegalStateException (not the usual exception) while it is running.
+                val exited = try { process.exitValue(); true } catch (ignored: RuntimeException) { false }
+                if (exited) {
+                    val reason = process.errorStream.bufferedReader().use { it.readText() }.trim()
+                    error("can't read ${device.path}: $reason")
+                }
+            } catch (ex: Exception) {
+                try { process.destroy() } catch (ignored: Exception) { /* Nothing to do */ }
+                throw ex
             }
 
             return RealTouchTracker(device, process).also { it.start() }
