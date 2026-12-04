@@ -215,7 +215,7 @@ internal class SystemInputTouchInjector private constructor(
         }
 
         private fun findInputDeviceId(name: String): Int? {
-            val devices = InputDevice.getDeviceIds().mapNotNull { InputDevice.getDevice(it) }
+            val devices = InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }
 
             return (devices.firstOrNull { it.name == name }
                 ?: devices.firstOrNull { it.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) })?.id
