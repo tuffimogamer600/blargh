@@ -30,6 +30,7 @@ import com.buzbuz.smartautoclicker.core.shizuku.service.TouchProtocol
 import com.buzbuz.smartautoclicker.core.shizuku.touch.EvdevTouchInjector
 import com.buzbuz.smartautoclicker.core.shizuku.touch.SystemInputTouchInjector
 import com.buzbuz.smartautoclicker.core.shizuku.touch.TouchInjector
+import com.buzbuz.smartautoclicker.core.shizuku.touch.VolumeDownWatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,6 +101,11 @@ object ShizukuBridge {
     /** The "use system input" setting the current injector has been created for. */
     private var touchCreatedForSystemInput = false
     private var lastScreenInfo: IntArray? = null
+
+    // Volume down key, a backup way to stop the scenario
+    private var keyWatcher: VolumeDownWatcher? = null
+    @Volatile
+    private var volumeDownListener: (() -> Unit)? = null
 
     // Screen capture
     private var screencapStream: ScreencapStream? = null
@@ -289,6 +295,7 @@ object ShizukuBridge {
         lastScreenInfo = null
         touchCreatedForSystemInput = current.useSystemInput
         touchInjector = created
+        startKeyWatcher()
 
         val info = when {
             current.useSystemInput -> "$description (chosen in the settings)"
@@ -299,7 +306,25 @@ object ShizukuBridge {
         _state.value = _state.value.copy(touchInfo = info, lastError = null)
     }
 
+    /** Detect the volume down key without the accessibility service, to stop the scenario whatever happens. */
+    private fun startKeyWatcher() {
+        keyWatcher?.close()
+        keyWatcher = null
+
+        VolumeDownWatcher.create { volumeDownListener?.invoke() }
+            .onSuccess { keyWatcher = it }
+            .onFailure { Log.w(TAG, "Can't watch the volume down key: ${describe(it)}") }
+    }
+
+    /** Called when the volume down key is pressed, while the touch injection is active. */
+    fun setVolumeDownListener(listener: (() -> Unit)?) {
+        volumeDownListener = listener
+    }
+
     private fun closeTouch() {
+        keyWatcher?.close()
+        keyWatcher = null
+
         val injector = touchInjector ?: return
         touchInjector = null
         lastScreenInfo = null

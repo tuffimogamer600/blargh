@@ -41,6 +41,7 @@ import com.buzbuz.smartautoclicker.feature.dumb.config.ui.DumbMainMenu
 import com.buzbuz.smartautoclicker.feature.notifications.ServiceNotificationController
 import com.buzbuz.smartautoclicker.feature.notifications.ServiceNotificationListener
 
+import com.buzbuz.smartautoclicker.core.shizuku.ShizukuBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -98,6 +99,9 @@ class LocalService(
         get() = state.isStarted
 
     init {
+        // Backup of the accessibility key filtering: the volume down key stops the scenario.
+        ShizukuBridge.setVolumeDownListener { if (state.isStarted) pause() }
+
         combine(dumbEngine.isRunning, smartProcessingRepository.detectionState) { dumbIsRunning, smartState ->
             dumbIsRunning || smartState == DetectionState.DETECTING
         }.onEach { isRunning ->
@@ -199,6 +203,7 @@ class LocalService(
     }
 
     override fun release() {
+        ShizukuBridge.setVolumeDownListener(null)
         serviceScope.cancel()
     }
 
