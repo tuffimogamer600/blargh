@@ -105,12 +105,13 @@ internal class SystemInputTouchInjector private constructor(
         if (moved && ours.isNotEmpty()) dispatch(MotionEvent.ACTION_MOVE, null)
     }
 
+    /** Cancel our touches: whatever state the system is in, it is told that this touch is over. */
     @Synchronized
     override fun releaseAll() {
-        for (key in ours.keys.toList()) {
-            dispatch(MotionEvent.ACTION_POINTER_UP, key)
-            ours.remove(key)
-        }
+        if (ours.isEmpty()) return
+
+        dispatch(MotionEvent.ACTION_CANCEL, null)
+        ours.clear()
     }
 
     override fun close() {
@@ -155,6 +156,7 @@ internal class SystemInputTouchInjector private constructor(
 
         val action = when (pointerAction) {
             MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
+            MotionEvent.ACTION_CANCEL -> MotionEvent.ACTION_CANCEL
 
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
                 val isDown = pointerAction == MotionEvent.ACTION_POINTER_DOWN
@@ -183,7 +185,8 @@ internal class SystemInputTouchInjector private constructor(
 
     companion object {
 
-        fun create(): Result<SystemInputTouchInjector> = runCatching {
+        /** @param merge true to follow the fingers of the user and send them along with ours (experimental). */
+        fun create(merge: Boolean): Result<SystemInputTouchInjector> = runCatching {
             // IInputManager is not part of the SDK: let the reflection access it.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) HiddenApiBypass.addHiddenApiExemptions("L")
 
@@ -200,7 +203,9 @@ internal class SystemInputTouchInjector private constructor(
             // Follow the fingers of the user, to send them along with ours.
             var tracker: RealTouchTracker? = null
             var deviceId = 0
-            val description: String = try {
+            val description: String = if (!merge) {
+                "system input events, your own touches are not followed (they can be cut while it taps)"
+            } else try {
                 val device = EvdevTouchInjector.findTouchscreen()
                 deviceId = findInputDeviceId(device.name) ?: error("Android doesn't list the touchscreen ${device.name}")
                 tracker = RealTouchTracker.create(device)

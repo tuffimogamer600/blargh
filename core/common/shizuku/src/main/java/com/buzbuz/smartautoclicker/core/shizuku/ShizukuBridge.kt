@@ -41,6 +41,8 @@ import java.util.concurrent.Executors
 data class ShizukuSettings(
     val touchEnabled: Boolean = false,
     val useSystemInput: Boolean = false,
+    /** Experimental: follow the fingers of the user and send them along with the touches of the auto clicker. */
+    val mergeTouches: Boolean = false,
     val captureEnabled: Boolean = false,
     val watchdogEnabled: Boolean = false,
 )
@@ -100,6 +102,7 @@ object ShizukuBridge {
     private var touchInjector: TouchInjector? = null
     /** The "use system input" setting the current injector has been created for. */
     private var touchCreatedForSystemInput = false
+    private var touchCreatedForMerge = false
     private var lastScreenInfo: IntArray? = null
 
     // Volume down key, a backup way to stop the scenario
@@ -155,6 +158,8 @@ object ShizukuBridge {
 
     fun setUseSystemInput(enabled: Boolean) = updateSettings { it.copy(useSystemInput = enabled) }
 
+    fun setMergeTouches(enabled: Boolean) = updateSettings { it.copy(mergeTouches = enabled) }
+
     fun setCaptureEnabled(enabled: Boolean) = updateSettings { it.copy(captureEnabled = enabled) }
 
     fun setWatchdogEnabled(enabled: Boolean) = updateSettings { it.copy(watchdogEnabled = enabled) }
@@ -177,6 +182,7 @@ object ShizukuBridge {
         prefs?.edit()
             ?.putBoolean(KEY_TOUCH, updated.touchEnabled)
             ?.putBoolean(KEY_SYSTEM_INPUT, updated.useSystemInput)
+            ?.putBoolean(KEY_MERGE, updated.mergeTouches)
             ?.putBoolean(KEY_CAPTURE, updated.captureEnabled)
             ?.putBoolean(KEY_WATCHDOG, updated.watchdogEnabled)
             ?.apply()
@@ -201,6 +207,7 @@ object ShizukuBridge {
         return ShizukuSettings(
             touchEnabled = preferences.getBoolean(KEY_TOUCH, false),
             useSystemInput = preferences.getBoolean(KEY_SYSTEM_INPUT, false),
+            mergeTouches = preferences.getBoolean(KEY_MERGE, false),
             captureEnabled = preferences.getBoolean(KEY_CAPTURE, false),
             watchdogEnabled = preferences.getBoolean(KEY_WATCHDOG, false),
         )
@@ -265,7 +272,8 @@ object ShizukuBridge {
             closeTouch()
             return
         }
-        if (touchInjector != null && touchCreatedForSystemInput == current.useSystemInput) return
+        if (touchInjector != null && touchCreatedForSystemInput == current.useSystemInput &&
+            touchCreatedForMerge == current.mergeTouches) return
         closeTouch()
 
         val problems = mutableListOf<String>()
@@ -279,7 +287,7 @@ object ShizukuBridge {
             result.exceptionOrNull()?.let { rawProblem = describe(it); problems += "raw touchscreen: ${describe(it)}" }
         }
         if (injector == null) {
-            val result = SystemInputTouchInjector.create()
+            val result = SystemInputTouchInjector.create(current.mergeTouches)
             result.getOrNull()?.let { injector = it; description = it.description }
             result.exceptionOrNull()?.let { problems += "system input: ${describe(it)}" }
         }
@@ -294,6 +302,7 @@ object ShizukuBridge {
         created.setScreen(0, 0, 0)
         lastScreenInfo = null
         touchCreatedForSystemInput = current.useSystemInput
+        touchCreatedForMerge = current.mergeTouches
         touchInjector = created
         startKeyWatcher()
 
@@ -449,6 +458,7 @@ object ShizukuBridge {
 private const val PREFS_NAME = "klickr_shizuku"
 private const val KEY_TOUCH = "touch_enabled"
 private const val KEY_SYSTEM_INPUT = "use_system_input"
+private const val KEY_MERGE = "merge_touches"
 private const val KEY_CAPTURE = "capture_enabled"
 private const val KEY_WATCHDOG = "watchdog_enabled"
 private const val KEY_A11Y_COMPONENT = "a11y_component"

@@ -161,6 +161,12 @@ class SettingsFragment : Fragment() {
             setOnClickListener { ShizukuBridge.setUseSystemInput(!ShizukuBridge.settings.value.useSystemInput) }
         }
 
+        viewBinding.fieldShizukuMerge.apply {
+            setTitle(context.getString(R.string.field_shizuku_merge_title))
+            setDescription(context.getString(R.string.field_shizuku_merge_desc))
+            setOnClickListener { ShizukuBridge.setMergeTouches(!ShizukuBridge.settings.value.mergeTouches) }
+        }
+
         viewBinding.fieldShizukuCapture.apply {
             setTitle(context.getString(R.string.field_shizuku_capture_title))
             setDescription(context.getString(R.string.field_shizuku_capture_desc))
@@ -183,6 +189,7 @@ class SettingsFragment : Fragment() {
     private fun updateShizukuSettings(settings: ShizukuSettings) {
         viewBinding.fieldShizukuTouch.setChecked(settings.touchEnabled)
         viewBinding.fieldShizukuSystemInput.setChecked(settings.useSystemInput)
+        viewBinding.fieldShizukuMerge.setChecked(settings.mergeTouches)
         viewBinding.fieldShizukuCapture.setChecked(settings.captureEnabled)
         viewBinding.fieldShizukuWatchdog.setChecked(settings.watchdogEnabled)
         updateShizukuState(ShizukuBridge.state.value)

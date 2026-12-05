@@ -7,6 +7,7 @@ things on in the app **Settings** (bottom of the list).
 |---|---|
 | Click with Shizuku | Clicks/gestures are sent as touches through commands run as the shell user (Shizuku), instead of the accessibility service. They are not cancelled when you touch the screen, so you can use a joystick while the auto clicker clicks. |
 | Use system input events | Fallback backend. Default is writing raw multitouch events to the touchscreen node (the `sendevent` way), which many phones forbid. This one injects Android input events instead, as coming from the touchscreen, and follows your own fingers (by reading the touchscreen node, which is allowed) to send them along with its own: Android sees one touch with an extra finger instead of a second device. |
+| Merge with my touches (experimental) | With the system input events mode, follows your own fingers (by reading the touchscreen node) and sends them along with its own, so Android sees one touch with an extra finger instead of a second device. Off by default. |
 | Capture the screen with Shizuku | The image detection gets its frames from the `screencap` command, run through Shizuku: no "start recording" prompt. Slower than the normal recording (a few images per second). |
 | Keep the accessibility service enabled | A small shell script (it survives the app being killed) checks every 5 s that the accessibility service is enabled, and enables it again if the system disabled it. |
 
