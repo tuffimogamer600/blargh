@@ -105,13 +105,12 @@ internal class SystemInputTouchInjector private constructor(
         if (moved && ours.isNotEmpty()) dispatch(MotionEvent.ACTION_MOVE, null)
     }
 
-    /** Cancel our touches: whatever state the system is in, it is told that this touch is over. */
     @Synchronized
     override fun releaseAll() {
-        if (ours.isEmpty()) return
-
-        dispatch(MotionEvent.ACTION_CANCEL, null)
-        ours.clear()
+        for (key in ours.keys.toList()) {
+            dispatch(MotionEvent.ACTION_POINTER_UP, key)
+            ours.remove(key)
+        }
     }
 
     override fun close() {
@@ -156,7 +155,6 @@ internal class SystemInputTouchInjector private constructor(
 
         val action = when (pointerAction) {
             MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
-            MotionEvent.ACTION_CANCEL -> MotionEvent.ACTION_CANCEL
 
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
                 val isDown = pointerAction == MotionEvent.ACTION_POINTER_DOWN

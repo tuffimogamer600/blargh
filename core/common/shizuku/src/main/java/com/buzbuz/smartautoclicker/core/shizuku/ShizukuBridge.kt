@@ -43,6 +43,8 @@ data class ShizukuSettings(
     val useSystemInput: Boolean = false,
     /** Experimental: follow the fingers of the user and send them along with the touches of the auto clicker. */
     val mergeTouches: Boolean = false,
+    /** Experimental: read the volume down key from the input devices to stop the scenario. */
+    val keyBackupEnabled: Boolean = false,
     val captureEnabled: Boolean = false,
     val watchdogEnabled: Boolean = false,
 )
@@ -160,6 +162,8 @@ object ShizukuBridge {
 
     fun setMergeTouches(enabled: Boolean) = updateSettings { it.copy(mergeTouches = enabled) }
 
+    fun setKeyBackupEnabled(enabled: Boolean) = updateSettings { it.copy(keyBackupEnabled = enabled) }
+
     fun setCaptureEnabled(enabled: Boolean) = updateSettings { it.copy(captureEnabled = enabled) }
 
     fun setWatchdogEnabled(enabled: Boolean) = updateSettings { it.copy(watchdogEnabled = enabled) }
@@ -183,6 +187,7 @@ object ShizukuBridge {
             ?.putBoolean(KEY_TOUCH, updated.touchEnabled)
             ?.putBoolean(KEY_SYSTEM_INPUT, updated.useSystemInput)
             ?.putBoolean(KEY_MERGE, updated.mergeTouches)
+            ?.putBoolean(KEY_KEY_BACKUP, updated.keyBackupEnabled)
             ?.putBoolean(KEY_CAPTURE, updated.captureEnabled)
             ?.putBoolean(KEY_WATCHDOG, updated.watchdogEnabled)
             ?.apply()
@@ -198,6 +203,7 @@ object ShizukuBridge {
             if (previous.touchEnabled != updated.touchEnabled || previous.useSystemInput != updated.useSystemInput) {
                 applyTouch()
             }
+            if (previous.keyBackupEnabled != updated.keyBackupEnabled) startKeyWatcher()
             if (previous.watchdogEnabled != updated.watchdogEnabled) applyWatchdog()
         }
     }
@@ -208,6 +214,7 @@ object ShizukuBridge {
             touchEnabled = preferences.getBoolean(KEY_TOUCH, false),
             useSystemInput = preferences.getBoolean(KEY_SYSTEM_INPUT, false),
             mergeTouches = preferences.getBoolean(KEY_MERGE, false),
+            keyBackupEnabled = preferences.getBoolean(KEY_KEY_BACKUP, false),
             captureEnabled = preferences.getBoolean(KEY_CAPTURE, false),
             watchdogEnabled = preferences.getBoolean(KEY_WATCHDOG, false),
         )
@@ -319,6 +326,7 @@ object ShizukuBridge {
     private fun startKeyWatcher() {
         keyWatcher?.close()
         keyWatcher = null
+        if (!_settings.value.keyBackupEnabled || touchInjector == null) return
 
         VolumeDownWatcher.create { volumeDownListener?.invoke() }
             .onSuccess { keyWatcher = it }
@@ -459,6 +467,7 @@ private const val PREFS_NAME = "klickr_shizuku"
 private const val KEY_TOUCH = "touch_enabled"
 private const val KEY_SYSTEM_INPUT = "use_system_input"
 private const val KEY_MERGE = "merge_touches"
+private const val KEY_KEY_BACKUP = "key_backup"
 private const val KEY_CAPTURE = "capture_enabled"
 private const val KEY_WATCHDOG = "watchdog_enabled"
 private const val KEY_A11Y_COMPONENT = "a11y_component"

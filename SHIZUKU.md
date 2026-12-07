@@ -11,7 +11,7 @@ things on in the app **Settings** (bottom of the list).
 | Capture the screen with Shizuku | The image detection gets its frames from the `screencap` command, run through Shizuku: no "start recording" prompt. Slower than the normal recording (a few images per second). |
 | Keep the accessibility service enabled | A small shell script (it survives the app being killed) checks every 5 s that the accessibility service is enabled, and enables it again if the system disabled it. |
 
-While "Click with Shizuku" is active, the volume down key is also read from the input nodes, so it stops the scenario even if the accessibility key filtering doesn't work.
+The "Volume down backup stop" option (experimental, off by default) also reads the volume down key from the input nodes.
 
 The accessibility service is still needed: it hosts the overlay and the whole app lifecycle. Shizuku only replaces
 how touches are sent, how the screen is captured, and keeps the service enabled.
