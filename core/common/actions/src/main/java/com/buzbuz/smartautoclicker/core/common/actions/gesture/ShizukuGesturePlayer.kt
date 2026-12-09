@@ -164,7 +164,10 @@ internal class ShizukuGesturePlayer {
             Log.w(TAG, "Can't play the gesture", ex)
             return false
         } finally {
-            if (!completed) releaseAll()
+            if (!completed) {
+                held = null
+                ShizukuBridge.releaseAllTouches()
+            }
         }
     }
 
@@ -182,7 +185,8 @@ internal class ShizukuGesturePlayer {
     fun releaseAll(): Boolean {
         val hadPointers = held != null
         held = null
-        ShizukuBridge.releaseAllTouches()
+        // Called from the main thread: lifting the touches can wait for the system, the main thread can't.
+        ShizukuBridge.releaseAllTouchesAsync()
         return hadPointers
     }
 

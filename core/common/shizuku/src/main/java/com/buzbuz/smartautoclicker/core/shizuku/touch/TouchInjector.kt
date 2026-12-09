@@ -23,4 +23,13 @@ internal interface TouchInjector {
     fun setScreen(width: Int, height: Int, rotation: Int)
     fun releaseAll()
     fun close()
+
+    /** Called when a scenario starts or stops: lets the injector run what it only needs while a scenario runs. */
+    fun setActive(active: Boolean) {}
+
+    /** False if the injector can't be trusted anymore and has to be created again. */
+    val isHealthy: Boolean get() = true
+
+    /** Why something the user asked for doesn't work, if it doesn't. */
+    val lastProblem: String? get() = null
 }

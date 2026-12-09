@@ -16,6 +16,7 @@
  */
 package com.buzbuz.smartautoclicker.core.shizuku.capture
 
+import android.os.SystemClock
 import android.util.Log
 import com.buzbuz.smartautoclicker.core.shizuku.ShizukuShell
 import java.io.InputStream
@@ -116,8 +117,25 @@ internal class ScreencapStream(
     /** Capture one frame to learn the format of the output (header size, row size). */
     private fun probeLayout() {
         val process = ShizukuShell.spawn("screencap")
-        val bytes = process.inputStream.use { it.readBytes() }
-        process.waitFor()
+
+        var captured: ByteArray? = null
+        val reader = Thread({
+            try {
+                captured = process.inputStream.use { it.readBytes() }
+            } catch (ignored: Exception) {
+                // The process has been killed
+            }
+        }, "klickr-screencap-probe").apply { isDaemon = true }
+        reader.start()
+
+        reader.join(PROBE_TIMEOUT_MS)
+        if (reader.isAlive) {
+            try { process.destroy() } catch (ignored: Exception) { /* Nothing to do */ }
+            throw IllegalStateException("screencap didn't answer in ${PROBE_TIMEOUT_MS / 1000}s")
+        }
+        try { process.waitFor() } catch (ignored: InterruptedException) { /* Nothing to do */ }
+
+        val bytes = captured ?: throw IllegalStateException("can't read the output of screencap")
 
         if (bytes.size < 32) {
             throw IllegalStateException("screencap printed ${bytes.size} bytes: " + String(bytes, 0, bytes.size).trim())
@@ -159,6 +177,7 @@ internal class ScreencapStream(
 
         try {
             while (running) {
+                val requestedAtMs = SystemClock.uptimeMillis()
                 output.write('\n'.code)
                 output.flush()
 
@@ -188,6 +207,10 @@ internal class ScreencapStream(
                     // might have changed.
                     if (consumedSequence < latestSequence) frameUsed.await(IDLE_REFRESH_MS, TimeUnit.MILLISECONDS)
                 }
+
+                // A capture costs a lot to the phone: never capture non stop.
+                val spentMs = SystemClock.uptimeMillis() - requestedAtMs
+                if (spentMs < MIN_FRAME_INTERVAL_MS) Thread.sleep(MIN_FRAME_INTERVAL_MS - spentMs)
             }
         } catch (ex: Exception) {
             if (running) {
@@ -214,4 +237,6 @@ private const val FORMAT_RGBA_8888 = 1
 private const val FORMAT_RGBX_8888 = 2
 private const val MAX_SIZE = 16384
 private const val IDLE_REFRESH_MS = 400L
+private const val MIN_FRAME_INTERVAL_MS = 120L
+private const val PROBE_TIMEOUT_MS = 10_000L
 private const val TAG = "ScreencapStream"

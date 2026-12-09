@@ -31,7 +31,7 @@ internal object AccessibilityWatchdogScript {
 
     private const val SCRIPT_PATH = "/data/local/tmp/klickr_watchdog.sh"
     private const val PID_PATH = "/data/local/tmp/klickr_watchdog.pid"
-    private const val INTERVAL_SECONDS = 5
+    private const val INTERVAL_SECONDS = 10
 
     fun start(flattenedComponent: String) {
         val component = ComponentName.unflattenFromString(flattenedComponent)

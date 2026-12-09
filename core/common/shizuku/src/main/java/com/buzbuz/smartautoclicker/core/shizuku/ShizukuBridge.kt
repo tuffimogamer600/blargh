@@ -22,6 +22,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import com.buzbuz.smartautoclicker.core.shizuku.capture.ScreenFrame
@@ -34,6 +35,7 @@ import com.buzbuz.smartautoclicker.core.shizuku.touch.VolumeDownWatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
@@ -99,9 +101,18 @@ object ShizukuBridge {
         Thread(runnable, "klickr-shizuku").apply { isDaemon = true }
     }
 
+    /** Lifting the touches must never wait behind a slow shell command, nor block the main thread. */
+    private val releaseExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "klickr-shizuku-release").apply { isDaemon = true }
+    }
+
     // Touch
     @Volatile
     private var touchInjector: TouchInjector? = null
+    /** True while a scenario is started: the touches of the user are only followed during that time. */
+    @Volatile
+    private var scenarioActive = false
+    private var lastRecoverMs = 0L
     /** The "use system input" setting the current injector has been created for. */
     private var touchCreatedForSystemInput = false
     private var touchCreatedForMerge = false
@@ -126,7 +137,7 @@ object ShizukuBridge {
         Log.i(TAG, "Shizuku binder dead")
         executor.execute { closeTouch() }
         stopScreenCapture()
-        _state.value = _state.value.copy(watchdogActive = false)
+        _state.update { it.copy(watchdogActive = false) }
         refreshState()
     }
 
@@ -192,15 +203,17 @@ object ShizukuBridge {
             ?.putBoolean(KEY_WATCHDOG, updated.watchdogEnabled)
             ?.apply()
 
-        refreshState()
-        val current = _state.value
-        if (isAnyFeatureEnabled() && current.binderAlive && !current.permissionGranted) {
-            requestPermission()
-            return
-        }
-
+        // Talking to Shizuku can block: never do it on the main thread.
         executor.execute {
-            if (previous.touchEnabled != updated.touchEnabled || previous.useSystemInput != updated.useSystemInput) {
+            refreshState()
+            val current = _state.value
+            if (isAnyFeatureEnabled() && current.binderAlive && !current.permissionGranted) {
+                requestPermission()
+                return@execute
+            }
+
+            if (previous.touchEnabled != updated.touchEnabled || previous.useSystemInput != updated.useSystemInput ||
+                previous.mergeTouches != updated.mergeTouches) {
                 applyTouch()
             }
             if (previous.keyBackupEnabled != updated.keyBackupEnabled) startKeyWatcher()
@@ -244,7 +257,7 @@ object ShizukuBridge {
             !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         } catch (ignored: Throwable) { false }
 
-        _state.value = _state.value.copy(binderAlive = alive, permissionGranted = granted)
+        _state.update { it.copy(binderAlive = alive, permissionGranted = granted) }
     }
 
     /** Shizuku is available and the app has its permission: start what the settings ask for. */
@@ -259,11 +272,11 @@ object ShizukuBridge {
 
     /** Start again everything that is enabled, even if a previous attempt failed. */
     fun retry() {
-        refreshState()
-        if (!_state.value.permissionGranted) return
-
-        _state.value = _state.value.copy(lastError = null)
         executor.execute {
+            refreshState()
+            if (!_state.value.permissionGranted) return@execute
+
+            _state.update { it.copy(lastError = null) }
             closeTouch()
             applyTouch()
             applyWatchdog()
@@ -302,15 +315,16 @@ object ShizukuBridge {
         val created = injector
         if (created == null) {
             Log.w(TAG, "Touch injection unavailable: $problems")
-            _state.value = _state.value.copy(touchInfo = null, lastError = problems.joinToString("; "))
+            _state.update { it.copy(touchInfo = null, lastError = problems.joinToString("; ")) }
             return
         }
 
-        created.setScreen(0, 0, 0)
         lastScreenInfo = null
         touchCreatedForSystemInput = current.useSystemInput
         touchCreatedForMerge = current.mergeTouches
         touchInjector = created
+        created.setActive(scenarioActive)
+        syncScreen()
         startKeyWatcher()
 
         val info = when {
@@ -319,18 +333,55 @@ object ShizukuBridge {
             else -> description
         }
         Log.i(TAG, "Touch backend: $info")
-        _state.value = _state.value.copy(touchInfo = info, lastError = null)
+        _state.update { it.copy(touchInfo = info, lastError = null) }
+
+        // After the state update: it would erase the problem.
+        reportInjectorProblem(created)
     }
 
     /** Detect the volume down key without the accessibility service, to stop the scenario whatever happens. */
     private fun startKeyWatcher() {
         keyWatcher?.close()
         keyWatcher = null
-        if (!_settings.value.keyBackupEnabled || touchInjector == null) return
+        if (!_settings.value.keyBackupEnabled || touchInjector == null || !scenarioActive) return
 
         VolumeDownWatcher.create { volumeDownListener?.invoke() }
             .onSuccess { keyWatcher = it }
             .onFailure { Log.w(TAG, "Can't watch the volume down key: ${describe(it)}") }
+    }
+
+    /**
+     * A scenario has been started or stopped. What the touch injection only needs while a scenario runs (following the
+     * touches of the user, reading the volume key) only runs during that time.
+     */
+    fun setScenarioActive(active: Boolean) {
+        scenarioActive = active
+
+        executor.execute {
+            val injector = touchInjector
+            injector?.setActive(active)
+            startKeyWatcher()
+            if (injector != null) reportInjectorProblem(injector)
+        }
+    }
+
+    private fun reportInjectorProblem(injector: TouchInjector) {
+        injector.lastProblem?.let { problem -> _state.update { it.copy(lastError = problem) } }
+    }
+
+    /** The injector can't be trusted anymore (its tracking died, the system answers too slowly): create it again. */
+    private fun recoverTouch(unhealthy: TouchInjector) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastRecoverMs < RECOVER_MIN_INTERVAL_MS) return
+        lastRecoverMs = now
+
+        executor.execute {
+            if (touchInjector !== unhealthy) return@execute
+
+            Log.w(TAG, "The touch injector isn't healthy, creating it again")
+            closeTouch()
+            applyTouch()
+        }
     }
 
     /** Called when the volume down key is pressed, while the touch injection is active. */
@@ -346,7 +397,7 @@ object ShizukuBridge {
         touchInjector = null
         lastScreenInfo = null
         try { injector.close() } catch (ex: Exception) { Log.w(TAG, "Can't close the touch injector", ex) }
-        _state.value = _state.value.copy(touchInfo = null)
+        _state.update { it.copy(touchInfo = null) }
     }
 
     private fun describe(error: Throwable): String =
@@ -376,21 +427,28 @@ object ShizukuBridge {
 
         try {
             injector.apply(events)
+            if (!injector.isHealthy) recoverTouch(injector)
         } catch (ex: Exception) {
             Log.w(TAG, "Touch injection failed", ex)
             executor.execute {
                 closeTouch()
-                _state.value = _state.value.copy(lastError = "Touch injection stopped: ${describe(ex)}")
+                _state.update { it.copy(lastError = "Touch injection stopped: ${describe(ex)}") }
             }
         }
     }
 
+    /** Lift the touches now. Not for the main thread: the system might take a while to answer. */
     fun releaseAllTouches() {
         try {
             touchInjector?.releaseAll()
         } catch (ex: Exception) {
             Log.w(TAG, "Can't release the touches", ex)
         }
+    }
+
+    /** Lift the touches without waiting for it, for the threads that can't wait. */
+    fun releaseAllTouchesAsync() {
+        releaseExecutor.execute { releaseAllTouches() }
     }
 
     // ---- Accessibility service ----
@@ -403,14 +461,14 @@ object ShizukuBridge {
         try {
             if (_settings.value.watchdogEnabled && component != null) {
                 AccessibilityWatchdogScript.start(component)
-                _state.value = _state.value.copy(watchdogActive = true)
+                _state.update { it.copy(watchdogActive = true) }
             } else {
                 AccessibilityWatchdogScript.stop()
-                _state.value = _state.value.copy(watchdogActive = false)
+                _state.update { it.copy(watchdogActive = false) }
             }
         } catch (ex: Exception) {
             Log.w(TAG, "Can't update the accessibility watchdog", ex)
-            _state.value = _state.value.copy(watchdogActive = false, lastError = "Watchdog: ${describe(ex)}")
+            _state.update { it.copy(watchdogActive = false, lastError = "Watchdog: ${describe(ex)}") }
         }
     }
 
@@ -418,7 +476,7 @@ object ShizukuBridge {
 
     /** True if the screen can be captured with Shizuku. */
     fun isCaptureAvailable(): Boolean {
-        refreshState()
+        // Called on the main thread: use what the Shizuku listeners told us, don't call Shizuku.
         return _settings.value.captureEnabled && _state.value.permissionGranted
     }
 
@@ -433,18 +491,18 @@ object ShizukuBridge {
      */
     fun startScreenCapture(): String? {
         val stream = ScreencapStream { reason ->
-            _state.value = _state.value.copy(captureActive = false, lastError = "Screen capture stopped: $reason")
+            _state.update { it.copy(captureActive = false, lastError = "Screen capture stopped: $reason") }
             serviceLostListener?.invoke()
         }
 
         val error = stream.start()
         if (error != null) {
-            _state.value = _state.value.copy(captureActive = false, lastError = "Screen capture: $error")
+            _state.update { it.copy(captureActive = false, lastError = "Screen capture: $error") }
             return error
         }
 
         screencapStream = stream
-        _state.value = _state.value.copy(captureActive = true, lastError = null)
+        _state.update { it.copy(captureActive = true, lastError = null) }
         return null
     }
 
@@ -452,7 +510,7 @@ object ShizukuBridge {
         val stream = screencapStream ?: return
         screencapStream = null
         stream.stop()
-        _state.value = _state.value.copy(captureActive = false)
+        _state.update { it.copy(captureActive = false) }
     }
 
     /**
@@ -474,3 +532,4 @@ private const val KEY_A11Y_COMPONENT = "a11y_component"
 
 private const val REQUEST_CODE_PERMISSION = 4242
 private const val TAG = "ShizukuBridge"
+private const val RECOVER_MIN_INTERVAL_MS = 5_000L

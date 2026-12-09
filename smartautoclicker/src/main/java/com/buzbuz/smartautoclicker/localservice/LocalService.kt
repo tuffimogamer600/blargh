@@ -122,6 +122,7 @@ class LocalService(
     override fun startDumbScenario(dumbScenario: DumbScenario) {
         if (state.isStarted) return
         state = LocalServiceState(isStarted = true, isSmartLoaded = false)
+        ShizukuBridge.setScenarioActive(true)
         onStart(dumbScenario.id.databaseId, false, null)
 
         startJob = serviceScope.launch {
@@ -153,6 +154,7 @@ class LocalService(
     override fun startSmartScenario(resultCode: Int, data: Intent, scenario: Scenario) {
         if (isStarted) return
         state = LocalServiceState(isStarted = true, isSmartLoaded = true)
+        ShizukuBridge.setScenarioActive(true)
 
         onStart(
             scenario.id.databaseId,
@@ -188,6 +190,7 @@ class LocalService(
     override fun stopScenario() {
         if (!isStarted) return
         state = LocalServiceState(isStarted = false, isSmartLoaded = false)
+        ShizukuBridge.setScenarioActive(false)
 
         serviceScope.launch {
             startJob?.join()
@@ -204,6 +207,7 @@ class LocalService(
 
     override fun release() {
         ShizukuBridge.setVolumeDownListener(null)
+        ShizukuBridge.setScenarioActive(false)
         serviceScope.cancel()
     }
 

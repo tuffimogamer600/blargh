@@ -42,12 +42,31 @@ internal object ShizukuShell {
             throw ex.cause ?: ex
         }
 
-    /** Run a shell command and wait for it, returns what it printed (standard and error outputs). */
-    fun exec(command: String): String {
+    /**
+     * Run a shell command and wait for it, returns what it printed (standard and error outputs).
+     * A command that doesn't end is killed: nothing must block forever on a Shizuku command.
+     */
+    fun exec(command: String, timeoutMs: Long = EXEC_TIMEOUT_MS): String {
         val process = spawn("sh", "-c", "( $command ) 2>&1")
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        process.waitFor()
-        return output
+
+        val output = StringBuilder()
+        val reader = Thread({
+            try {
+                process.inputStream.bufferedReader().use { output.append(it.readText()) }
+            } catch (ignored: Exception) {
+                // The process has been killed
+            }
+        }, "klickr-shell-exec").apply { isDaemon = true }
+        reader.start()
+
+        reader.join(timeoutMs)
+        if (reader.isAlive) {
+            try { process.destroy() } catch (ignored: Exception) { /* Nothing to do */ }
+            throw IllegalStateException("command didn't end in ${timeoutMs / 1000}s: $command")
+        }
+
+        try { process.waitFor() } catch (ignored: InterruptedException) { /* Nothing to do */ }
+        return output.toString()
     }
 
     /** Write a text file as the shell user. */
@@ -57,3 +76,5 @@ internal object ShizukuShell {
         process.waitFor()
     }
 }
+
+private const val EXEC_TIMEOUT_MS = 10_000L

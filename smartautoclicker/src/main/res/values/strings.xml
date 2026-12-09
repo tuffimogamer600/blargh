@@ -173,7 +173,7 @@
     <string name="field_shizuku_system_input_title">Use system input events</string>
     <string name="field_shizuku_system_input_desc">Inject Android input events instead of writing raw touchscreen events. Your own touches are followed and sent along with the ones of the auto clicker, so you can keep touching the screen. Used automatically when the raw touchscreen mode isn\'t allowed on your phone.</string>
     <string name="field_shizuku_merge_title">Merge with my touches (experimental)</string>
-    <string name="field_shizuku_merge_desc">Follow your own fingers and send them along with the touches of the auto clicker, so you can keep dragging while it clicks. Only works with the system input events mode. If your touchscreen stops answering: lock and unlock the screen, then turn this off.</string>
+    <string name="field_shizuku_merge_desc">Follow your own fingers (only while a scenario is started) and send them along with the touches of the auto clicker, so you can keep dragging while it clicks. Only works with the system input events mode. If your touchscreen stops answering: lock and unlock the screen, then turn this off.</string>
     <string name="field_shizuku_key_backup_title">Volume down backup stop (experimental)</string>
     <string name="field_shizuku_key_backup_desc">Reads the volume down key from the phone input devices, to stop the scenario even if the accessibility key filtering doesn\'t work. Off by default: it might freeze some phones.</string>
     <string name="field_shizuku_capture_title">Capture the screen with Shizuku</string>

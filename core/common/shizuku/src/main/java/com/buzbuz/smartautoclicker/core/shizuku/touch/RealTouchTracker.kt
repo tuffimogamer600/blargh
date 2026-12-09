@@ -60,6 +60,9 @@ internal class RealTouchTracker private constructor(
     @Volatile var snapshot: Snapshot = Snapshot(emptyList(), 0L)
         private set
 
+    val isRunning: Boolean
+        get() = running
+
     /** The fingers of the user, empty if the tracking stopped. */
     fun currentPointers(): List<Pointer> = if (running) snapshot.pointers else emptyList()
 

@@ -41,7 +41,8 @@ import rikka.shizuku.SystemServiceHelper
 internal class SystemInputTouchInjector private constructor(
     private val injectEvent: (InputEvent) -> Unit,
     private val deviceId: Int,
-    private val tracker: RealTouchTracker?,
+    /** The touchscreen to follow while a scenario runs, null to not follow the fingers of the user. */
+    private val mergeDevice: EvdevTouchInjector.TouchDevice?,
     val description: String,
 ) : TouchInjector {
 
@@ -51,8 +52,48 @@ internal class SystemInputTouchInjector private constructor(
     private val ours = LinkedHashMap<Int, Pointer>()
     private var ourDownTime: Long = 0L
 
+    /** Only runs while a scenario runs: there is no need to read the touches of the user the rest of the time. */
+    @Volatile private var tracker: RealTouchTracker? = null
+    @Volatile private var screenInfo: IntArray? = null
+    @Volatile private var slowCalls = 0
+    @Volatile private var problem: String? = null
+
+    override val lastProblem: String?
+        get() = problem
+
+    override val isHealthy: Boolean
+        get() = slowCalls < MAX_SLOW_CALLS && tracker?.isRunning != false
+
+    override fun setActive(active: Boolean) {
+        if (mergeDevice == null) return
+
+        if (!active) {
+            val old = tracker
+            tracker = null
+            old?.close()
+            return
+        }
+        if (tracker?.isRunning == true) return
+
+        try {
+            val created = RealTouchTracker.create(mergeDevice)
+            screenInfo?.let { created.setScreen(it[0], it[1], it[2]) }
+
+            val old = tracker
+            tracker = created
+            old?.close()
+            problem = null
+        } catch (ex: Exception) {
+            Log.w(TAG, "Can't follow the touches of the user", ex)
+            tracker = null
+            problem = "can't follow your touches (" + ex.javaClass.simpleName + (ex.message?.let { ": $it" } ?: "") +
+                    "): your own touch can be cut while it taps"
+        }
+    }
+
     @Synchronized
     override fun setScreen(width: Int, height: Int, rotation: Int) {
+        screenInfo = intArrayOf(width, height, rotation)
         tracker?.setScreen(width, height, rotation)
     }
 
@@ -80,6 +121,7 @@ internal class SystemInputTouchInjector private constructor(
                         if (moved) { dispatch(MotionEvent.ACTION_MOVE, null); moved = false }
 
                         ours[key] = Pointer(id, x, y)
+                        if (ours.size == 1) ourDownTime = SystemClock.uptimeMillis()
                         dispatch(MotionEvent.ACTION_POINTER_DOWN, key)
                     }
                 }
@@ -108,14 +150,18 @@ internal class SystemInputTouchInjector private constructor(
     @Synchronized
     override fun releaseAll() {
         for (key in ours.keys.toList()) {
-            dispatch(MotionEvent.ACTION_POINTER_UP, key)
-            ours.remove(key)
+            try {
+                dispatch(MotionEvent.ACTION_POINTER_UP, key)
+            } finally {
+                // Whatever happens, we must not think a pointer is still down.
+                ours.remove(key)
+            }
         }
     }
 
     override fun close() {
         try { releaseAll() } catch (ex: Exception) { Log.w(TAG, "Can't release pointers on close", ex) }
-        tracker?.close()
+        setActive(false)
     }
 
     /** Ids the fingers of the user can't have: Android gives the lowest free id to a new finger. */
@@ -131,9 +177,10 @@ internal class SystemInputTouchInjector private constructor(
      * @param pointerAction ACTION_MOVE, or ACTION_POINTER_DOWN / ACTION_POINTER_UP for the pointer [changedKey]
      */
     private fun dispatch(pointerAction: Int, changedKey: Int?) {
-        val real = tracker?.currentPointers().orEmpty()
+        val follower = tracker
+        val real = follower?.currentPointers().orEmpty()
         val total = real.size + ours.size
-        if (total == 0) return
+        if (total == 0 || total > MAX_POINTERS) return
 
         val properties = Array(total) { MotionEvent.PointerProperties() }
         val coords = Array(total) { MotionEvent.PointerCoords() }
@@ -151,8 +198,6 @@ internal class SystemInputTouchInjector private constructor(
         ours.values.forEachIndexed { index, pointer -> fill(real.size + index, pointer.id, pointer.x.toFloat(), pointer.y.toFloat()) }
 
         val now = SystemClock.uptimeMillis()
-        if (real.isEmpty() && pointerAction == MotionEvent.ACTION_POINTER_DOWN && ours.size == 1) ourDownTime = now
-
         val action = when (pointerAction) {
             MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
 
@@ -169,16 +214,21 @@ internal class SystemInputTouchInjector private constructor(
             else -> return
         }
 
-        val downTime = if (real.isNotEmpty()) tracker?.currentDownTimeMs() ?: now else ourDownTime
+        val downTime = if (real.isNotEmpty()) follower?.currentDownTimeMs() ?: now else ourDownTime
         val event = MotionEvent.obtain(
             downTime, now, action, total, properties, coords,
             0, 0, 1f, 1f, deviceId, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
         )
+
         try {
             injectEvent(event)
         } finally {
             event.recycle()
         }
+
+        // A system that takes ages to accept our events is a system we should leave alone.
+        val tookMs = SystemClock.uptimeMillis() - now
+        slowCalls = if (tookMs > SLOW_CALL_MS) slowCalls + 1 else 0
     }
 
     companion object {
@@ -198,23 +248,23 @@ internal class SystemInputTouchInjector private constructor(
             val inject = interfaceClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
             val send: (InputEvent) -> Unit = { event -> inject.invoke(manager, event, INJECT_MODE_ASYNC) }
 
-            // Follow the fingers of the user, to send them along with ours.
-            var tracker: RealTouchTracker? = null
+            // Follow the fingers of the user (while a scenario runs), to send them along with ours.
+            var mergeDevice: EvdevTouchInjector.TouchDevice? = null
             var deviceId = 0
             val description: String = if (!merge) {
                 "system input events, your own touches are not followed (they can be cut while it taps)"
             } else try {
                 val device = EvdevTouchInjector.findTouchscreen()
                 deviceId = findInputDeviceId(device.name) ?: error("Android doesn't list the touchscreen ${device.name}")
-                tracker = RealTouchTracker.create(device)
-                "system input events, merged with your own touches (reading ${device.path})"
+                mergeDevice = device
+                "system input events, merged with your own touches (follows ${device.path} while a scenario runs)"
             } catch (ex: Exception) {
                 Log.w(TAG, "Can't follow the touches of the user", ex)
                 deviceId = 0
                 "system input events, NOT merged with your touches (${ex.message}): your own touch can be cut"
             }
 
-            SystemInputTouchInjector(send, deviceId, tracker, description)
+            SystemInputTouchInjector(send, deviceId, mergeDevice, description)
         }
 
         private fun findInputDeviceId(name: String): Int? {
@@ -227,5 +277,9 @@ internal class SystemInputTouchInjector private constructor(
 }
 
 private const val MAX_POINTER_ID = 30
+/** The most pointers a MotionEvent can have. */
+private const val MAX_POINTERS = 16
+private const val SLOW_CALL_MS = 1000L
+private const val MAX_SLOW_CALLS = 3
 private const val INJECT_MODE_ASYNC = 0
 private const val TAG = "SystemInputInjector"
