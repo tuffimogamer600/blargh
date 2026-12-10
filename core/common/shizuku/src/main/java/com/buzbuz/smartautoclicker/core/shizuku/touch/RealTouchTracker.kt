@@ -87,6 +87,8 @@ internal class RealTouchTracker private constructor(
         val input = process.inputStream
         val buffer = ByteArray(eventSize * 256)
         var filled = 0
+        var received = 0L
+        Log.i(TAG, "Following the touches on ${device.path} (${eventSize} bytes per event)")
 
         try {
             while (running) {
@@ -98,6 +100,7 @@ internal class RealTouchTracker private constructor(
                 while (filled - offset >= eventSize) {
                     handleEvent(buffer, offset)
                     offset += eventSize
+                    if (received++ == 0L) Log.i(TAG, "First event of the touchscreen received")
                 }
                 if (offset > 0) {
                     System.arraycopy(buffer, offset, buffer, 0, filled - offset)
@@ -108,6 +111,7 @@ internal class RealTouchTracker private constructor(
             if (running) Log.w(TAG, "The touch tracking stopped", ex)
         } finally {
             running = false
+            Log.i(TAG, "Stopped following the touches, $received events were received")
         }
     }
 
@@ -186,6 +190,11 @@ internal class RealTouchTracker private constructor(
         val downTime = if (previous.pointers.isEmpty() && pointers.isNotEmpty()) SystemClock.uptimeMillis()
         else previous.downTimeMs
         snapshot = Snapshot(pointers, downTime)
+
+        // Only log when fingers come or go, not for every move.
+        if (previous.pointers.map { it.id } != pointers.map { it.id }) {
+            Log.i(TAG, "Fingers of the user: " + pointers.joinToString { "id${it.id}@${it.x.toInt()},${it.y.toInt()}" })
+        }
     }
 
     /** Convert raw touchscreen coordinates to screen pixels, like Android does for the rotation of the display. */

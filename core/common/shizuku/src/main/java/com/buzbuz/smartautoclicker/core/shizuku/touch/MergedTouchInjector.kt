@@ -49,6 +49,7 @@ internal class MergedTouchInjector private constructor(
     @Volatile private var screenInfo: IntArray? = null
     @Volatile private var slowCalls = 0
     @Volatile private var problem: String? = null
+    private var lastMoveLogMs = 0L
 
     override val lastProblem: String?
         get() = problem
@@ -57,6 +58,7 @@ internal class MergedTouchInjector private constructor(
         get() = slowCalls < MAX_SLOW_CALLS && tracker?.isRunning != false
 
     override fun setActive(active: Boolean) {
+        Log.i(TAG, "Following the fingers of the user: $active")
         if (!active) {
             val old = tracker
             tracker = null
@@ -222,6 +224,17 @@ internal class MergedTouchInjector private constructor(
             event.recycle()
         }
 
+        // Moves are very frequent: log some of them only.
+        if (pointerAction != MotionEvent.ACTION_MOVE || now - lastMoveLogMs > MOVE_LOG_INTERVAL_MS) {
+            if (pointerAction == MotionEvent.ACTION_MOVE) lastMoveLogMs = now
+            Log.d(
+                TAG,
+                "sent " + MotionEvent.actionToString(action) + " device=" + (if (follower != null) deviceId else 0) +
+                        " user=[" + real.joinToString { "id${it.id}" } + "]" +
+                        " ours=[" + ours.values.joinToString { "id${it.id}@${it.x},${it.y}" } + "]"
+            )
+        }
+
         // A system that takes ages to accept our events is a system we should leave alone.
         val tookMs = SystemClock.uptimeMillis() - now
         slowCalls = if (tookMs > SLOW_CALL_MS) slowCalls + 1 else 0
@@ -248,5 +261,6 @@ private const val MAX_OUR_ID = 9
 /** The most pointers a MotionEvent can have. */
 private const val MAX_POINTERS = 16
 private const val SLOW_CALL_MS = 1000L
+private const val MOVE_LOG_INTERVAL_MS = 300L
 private const val MAX_SLOW_CALLS = 3
 private const val TAG = "MergedTouchInjector"
