@@ -167,12 +167,6 @@ class SettingsFragment : Fragment() {
             setOnClickListener { ShizukuBridge.setMergeTouches(!ShizukuBridge.settings.value.mergeTouches) }
         }
 
-        viewBinding.fieldShizukuKeyBackup.apply {
-            setTitle(context.getString(R.string.field_shizuku_key_backup_title))
-            setDescription(context.getString(R.string.field_shizuku_key_backup_desc))
-            setOnClickListener { ShizukuBridge.setKeyBackupEnabled(!ShizukuBridge.settings.value.keyBackupEnabled) }
-        }
-
         viewBinding.fieldShizukuCapture.apply {
             setTitle(context.getString(R.string.field_shizuku_capture_title))
             setDescription(context.getString(R.string.field_shizuku_capture_desc))
@@ -196,7 +190,6 @@ class SettingsFragment : Fragment() {
         viewBinding.fieldShizukuTouch.setChecked(settings.touchEnabled)
         viewBinding.fieldShizukuSystemInput.setChecked(settings.useSystemInput)
         viewBinding.fieldShizukuMerge.setChecked(settings.mergeTouches)
-        viewBinding.fieldShizukuKeyBackup.setChecked(settings.keyBackupEnabled)
         viewBinding.fieldShizukuCapture.setChecked(settings.captureEnabled)
         viewBinding.fieldShizukuWatchdog.setChecked(settings.watchdogEnabled)
         updateShizukuState(ShizukuBridge.state.value)

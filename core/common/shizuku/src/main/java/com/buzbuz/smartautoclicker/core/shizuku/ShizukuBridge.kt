@@ -29,9 +29,9 @@ import com.buzbuz.smartautoclicker.core.shizuku.capture.ScreenFrame
 import com.buzbuz.smartautoclicker.core.shizuku.capture.ScreencapStream
 import com.buzbuz.smartautoclicker.core.shizuku.service.TouchProtocol
 import com.buzbuz.smartautoclicker.core.shizuku.touch.EvdevTouchInjector
+import com.buzbuz.smartautoclicker.core.shizuku.touch.MergedTouchInjector
 import com.buzbuz.smartautoclicker.core.shizuku.touch.SystemInputTouchInjector
 import com.buzbuz.smartautoclicker.core.shizuku.touch.TouchInjector
-import com.buzbuz.smartautoclicker.core.shizuku.touch.VolumeDownWatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,8 +45,6 @@ data class ShizukuSettings(
     val useSystemInput: Boolean = false,
     /** Experimental: follow the fingers of the user and send them along with the touches of the auto clicker. */
     val mergeTouches: Boolean = false,
-    /** Experimental: read the volume down key from the input devices to stop the scenario. */
-    val keyBackupEnabled: Boolean = false,
     val captureEnabled: Boolean = false,
     val watchdogEnabled: Boolean = false,
 )
@@ -118,11 +116,6 @@ object ShizukuBridge {
     private var touchCreatedForMerge = false
     private var lastScreenInfo: IntArray? = null
 
-    // Volume down key, a backup way to stop the scenario
-    private var keyWatcher: VolumeDownWatcher? = null
-    @Volatile
-    private var volumeDownListener: (() -> Unit)? = null
-
     // Screen capture
     private var screencapStream: ScreencapStream? = null
     private var serviceLostListener: (() -> Unit)? = null
@@ -173,7 +166,6 @@ object ShizukuBridge {
 
     fun setMergeTouches(enabled: Boolean) = updateSettings { it.copy(mergeTouches = enabled) }
 
-    fun setKeyBackupEnabled(enabled: Boolean) = updateSettings { it.copy(keyBackupEnabled = enabled) }
 
     fun setCaptureEnabled(enabled: Boolean) = updateSettings { it.copy(captureEnabled = enabled) }
 
@@ -198,7 +190,6 @@ object ShizukuBridge {
             ?.putBoolean(KEY_TOUCH, updated.touchEnabled)
             ?.putBoolean(KEY_SYSTEM_INPUT, updated.useSystemInput)
             ?.putBoolean(KEY_MERGE, updated.mergeTouches)
-            ?.putBoolean(KEY_KEY_BACKUP, updated.keyBackupEnabled)
             ?.putBoolean(KEY_CAPTURE, updated.captureEnabled)
             ?.putBoolean(KEY_WATCHDOG, updated.watchdogEnabled)
             ?.apply()
@@ -216,7 +207,6 @@ object ShizukuBridge {
                 previous.mergeTouches != updated.mergeTouches) {
                 applyTouch()
             }
-            if (previous.keyBackupEnabled != updated.keyBackupEnabled) startKeyWatcher()
             if (previous.watchdogEnabled != updated.watchdogEnabled) applyWatchdog()
         }
     }
@@ -227,7 +217,6 @@ object ShizukuBridge {
             touchEnabled = preferences.getBoolean(KEY_TOUCH, false),
             useSystemInput = preferences.getBoolean(KEY_SYSTEM_INPUT, false),
             mergeTouches = preferences.getBoolean(KEY_MERGE, false),
-            keyBackupEnabled = preferences.getBoolean(KEY_KEY_BACKUP, false),
             captureEnabled = preferences.getBoolean(KEY_CAPTURE, false),
             watchdogEnabled = preferences.getBoolean(KEY_WATCHDOG, false),
         )
@@ -306,9 +295,15 @@ object ShizukuBridge {
             result.getOrNull()?.let { injector = it; description = it.description }
             result.exceptionOrNull()?.let { rawProblem = describe(it); problems += "raw touchscreen: ${describe(it)}" }
         }
-        if (injector == null) {
-            val result = SystemInputTouchInjector.create(current.mergeTouches)
+        var mergeProblem: String? = null
+        if (injector == null && current.mergeTouches) {
+            val result = MergedTouchInjector.create()
             result.getOrNull()?.let { injector = it; description = it.description }
+            result.exceptionOrNull()?.let { mergeProblem = describe(it); problems += "merge: ${describe(it)}" }
+        }
+        if (injector == null) {
+            val result = SystemInputTouchInjector.create()
+            result.getOrNull()?.let { injector = it; description = "system input events" }
             result.exceptionOrNull()?.let { problems += "system input: ${describe(it)}" }
         }
 
@@ -325,13 +320,12 @@ object ShizukuBridge {
         touchInjector = created
         created.setActive(scenarioActive)
         syncScreen()
-        startKeyWatcher()
 
-        val info = when {
-            current.useSystemInput -> "$description (chosen in the settings)"
-            rawProblem != null -> "$description (raw touchscreen unavailable: $rawProblem)"
-            else -> description
-        }
+        val notes = listOfNotNull(
+            if (current.useSystemInput) "chosen in the settings" else rawProblem?.let { "raw touchscreen unavailable: $it" },
+            mergeProblem?.let { "can't merge with your touches: $it" },
+        )
+        val info = if (notes.isEmpty()) description else "$description (${notes.joinToString("; ")})"
         Log.i(TAG, "Touch backend: $info")
         _state.update { it.copy(touchInfo = info, lastError = null) }
 
@@ -339,20 +333,9 @@ object ShizukuBridge {
         reportInjectorProblem(created)
     }
 
-    /** Detect the volume down key without the accessibility service, to stop the scenario whatever happens. */
-    private fun startKeyWatcher() {
-        keyWatcher?.close()
-        keyWatcher = null
-        if (!_settings.value.keyBackupEnabled || touchInjector == null || !scenarioActive) return
-
-        VolumeDownWatcher.create { volumeDownListener?.invoke() }
-            .onSuccess { keyWatcher = it }
-            .onFailure { Log.w(TAG, "Can't watch the volume down key: ${describe(it)}") }
-    }
-
     /**
      * A scenario has been started or stopped. What the touch injection only needs while a scenario runs (following the
-     * touches of the user, reading the volume key) only runs during that time.
+     * touches of the user) only runs during that time.
      */
     fun setScenarioActive(active: Boolean) {
         scenarioActive = active
@@ -360,7 +343,6 @@ object ShizukuBridge {
         executor.execute {
             val injector = touchInjector
             injector?.setActive(active)
-            startKeyWatcher()
             if (injector != null) reportInjectorProblem(injector)
         }
     }
@@ -384,15 +366,7 @@ object ShizukuBridge {
         }
     }
 
-    /** Called when the volume down key is pressed, while the touch injection is active. */
-    fun setVolumeDownListener(listener: (() -> Unit)?) {
-        volumeDownListener = listener
-    }
-
     private fun closeTouch() {
-        keyWatcher?.close()
-        keyWatcher = null
-
         val injector = touchInjector ?: return
         touchInjector = null
         lastScreenInfo = null
@@ -525,7 +499,6 @@ private const val PREFS_NAME = "klickr_shizuku"
 private const val KEY_TOUCH = "touch_enabled"
 private const val KEY_SYSTEM_INPUT = "use_system_input"
 private const val KEY_MERGE = "merge_touches"
-private const val KEY_KEY_BACKUP = "key_backup"
 private const val KEY_CAPTURE = "capture_enabled"
 private const val KEY_WATCHDOG = "watchdog_enabled"
 private const val KEY_A11Y_COMPONENT = "a11y_component"

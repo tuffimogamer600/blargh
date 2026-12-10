@@ -100,7 +100,6 @@ class LocalService(
 
     init {
         // Backup of the accessibility key filtering: the volume down key stops the scenario.
-        ShizukuBridge.setVolumeDownListener { if (state.isStarted) pause() }
 
         combine(dumbEngine.isRunning, smartProcessingRepository.detectionState) { dumbIsRunning, smartState ->
             dumbIsRunning || smartState == DetectionState.DETECTING
@@ -206,7 +205,6 @@ class LocalService(
     }
 
     override fun release() {
-        ShizukuBridge.setVolumeDownListener(null)
         ShizukuBridge.setScenarioActive(false)
         serviceScope.cancel()
     }
