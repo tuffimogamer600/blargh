@@ -27,7 +27,7 @@ import com.buzbuz.smartautoclicker.core.shizuku.service.TouchProtocol
  * Injects touches as Android input events, through InputManager.injectInputEvent (what the `input` command does).
  *
  * The events come from a virtual device, not from the touchscreen: up to Android 13 the system cuts the touch of the
- * user while one of ours is down. See [MergedTouchInjector] for a way around that.
+ * user while one of ours is down. See [ProxyTouchInjector] for a way around that.
  */
 internal class SystemInputTouchInjector private constructor(
     private val injectEvent: (InputEvent) -> Unit,

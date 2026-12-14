@@ -29,7 +29,7 @@ import com.buzbuz.smartautoclicker.core.shizuku.capture.ScreenFrame
 import com.buzbuz.smartautoclicker.core.shizuku.capture.ScreencapStream
 import com.buzbuz.smartautoclicker.core.shizuku.service.TouchProtocol
 import com.buzbuz.smartautoclicker.core.shizuku.touch.EvdevTouchInjector
-import com.buzbuz.smartautoclicker.core.shizuku.touch.MergedTouchInjector
+import com.buzbuz.smartautoclicker.core.shizuku.touch.ProxyTouchInjector
 import com.buzbuz.smartautoclicker.core.shizuku.touch.SystemInputTouchInjector
 import com.buzbuz.smartautoclicker.core.shizuku.touch.TouchInjector
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,7 +44,7 @@ data class ShizukuSettings(
     val touchEnabled: Boolean = false,
     val useSystemInput: Boolean = false,
     /** Experimental: follow the fingers of the user and send them along with the touches of the auto clicker. */
-    val mergeTouches: Boolean = false,
+    val proxyTouches: Boolean = false,
     val captureEnabled: Boolean = false,
     val watchdogEnabled: Boolean = false,
 )
@@ -113,7 +113,7 @@ object ShizukuBridge {
     private var lastRecoverMs = 0L
     /** The "use system input" setting the current injector has been created for. */
     private var touchCreatedForSystemInput = false
-    private var touchCreatedForMerge = false
+    private var touchCreatedForProxy = false
     private var lastScreenInfo: IntArray? = null
 
     // Screen capture
@@ -164,7 +164,7 @@ object ShizukuBridge {
 
     fun setUseSystemInput(enabled: Boolean) = updateSettings { it.copy(useSystemInput = enabled) }
 
-    fun setMergeTouches(enabled: Boolean) = updateSettings { it.copy(mergeTouches = enabled) }
+    fun setProxyTouches(enabled: Boolean) = updateSettings { it.copy(proxyTouches = enabled) }
 
 
     fun setCaptureEnabled(enabled: Boolean) = updateSettings { it.copy(captureEnabled = enabled) }
@@ -189,7 +189,7 @@ object ShizukuBridge {
         prefs?.edit()
             ?.putBoolean(KEY_TOUCH, updated.touchEnabled)
             ?.putBoolean(KEY_SYSTEM_INPUT, updated.useSystemInput)
-            ?.putBoolean(KEY_MERGE, updated.mergeTouches)
+            ?.putBoolean(KEY_PROXY, updated.proxyTouches)
             ?.putBoolean(KEY_CAPTURE, updated.captureEnabled)
             ?.putBoolean(KEY_WATCHDOG, updated.watchdogEnabled)
             ?.apply()
@@ -204,7 +204,7 @@ object ShizukuBridge {
             }
 
             if (previous.touchEnabled != updated.touchEnabled || previous.useSystemInput != updated.useSystemInput ||
-                previous.mergeTouches != updated.mergeTouches) {
+                previous.proxyTouches != updated.proxyTouches) {
                 applyTouch()
             }
             if (previous.watchdogEnabled != updated.watchdogEnabled) applyWatchdog()
@@ -216,7 +216,7 @@ object ShizukuBridge {
         return ShizukuSettings(
             touchEnabled = preferences.getBoolean(KEY_TOUCH, false),
             useSystemInput = preferences.getBoolean(KEY_SYSTEM_INPUT, false),
-            mergeTouches = preferences.getBoolean(KEY_MERGE, false),
+            proxyTouches = preferences.getBoolean(KEY_PROXY, false),
             captureEnabled = preferences.getBoolean(KEY_CAPTURE, false),
             watchdogEnabled = preferences.getBoolean(KEY_WATCHDOG, false),
         )
@@ -282,7 +282,7 @@ object ShizukuBridge {
             return
         }
         if (touchInjector != null && touchCreatedForSystemInput == current.useSystemInput &&
-            touchCreatedForMerge == current.mergeTouches) return
+            touchCreatedForProxy == current.proxyTouches) return
         closeTouch()
 
         val problems = mutableListOf<String>()
@@ -295,11 +295,14 @@ object ShizukuBridge {
             result.getOrNull()?.let { injector = it; description = it.description }
             result.exceptionOrNull()?.let { rawProblem = describe(it); problems += "raw touchscreen: ${describe(it)}" }
         }
-        var mergeProblem: String? = null
-        if (injector == null && current.mergeTouches) {
-            val result = MergedTouchInjector.create()
+        var proxyProblem: String? = null
+        if (injector == null && current.proxyTouches) {
+            val result = runCatching {
+                val apkPath = appContext?.applicationInfo?.sourceDir ?: error("the app has no path")
+                ProxyTouchInjector.create(apkPath).getOrThrow()
+            }
             result.getOrNull()?.let { injector = it; description = it.description }
-            result.exceptionOrNull()?.let { mergeProblem = describe(it); problems += "merge: ${describe(it)}" }
+            result.exceptionOrNull()?.let { proxyProblem = describe(it); problems += "touch proxy: ${describe(it)}" }
         }
         if (injector == null) {
             val result = SystemInputTouchInjector.create()
@@ -316,14 +319,14 @@ object ShizukuBridge {
 
         lastScreenInfo = null
         touchCreatedForSystemInput = current.useSystemInput
-        touchCreatedForMerge = current.mergeTouches
+        touchCreatedForProxy = current.proxyTouches
         touchInjector = created
         created.setActive(scenarioActive)
         syncScreen()
 
         val notes = listOfNotNull(
             if (current.useSystemInput) "chosen in the settings" else rawProblem?.let { "raw touchscreen unavailable: $it" },
-            mergeProblem?.let { "can't merge with your touches: $it" },
+            proxyProblem?.let { "can't take over the touchscreen: $it" },
         )
         val info = if (notes.isEmpty()) description else "$description (${notes.joinToString("; ")})"
         Log.i(TAG, "Touch backend: $info")
@@ -498,7 +501,7 @@ object ShizukuBridge {
 private const val PREFS_NAME = "klickr_shizuku"
 private const val KEY_TOUCH = "touch_enabled"
 private const val KEY_SYSTEM_INPUT = "use_system_input"
-private const val KEY_MERGE = "merge_touches"
+private const val KEY_PROXY = "proxy_touches"
 private const val KEY_CAPTURE = "capture_enabled"
 private const val KEY_WATCHDOG = "watchdog_enabled"
 private const val KEY_A11Y_COMPONENT = "a11y_component"

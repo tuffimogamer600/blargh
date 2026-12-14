@@ -171,9 +171,9 @@
     <string name="field_shizuku_touch_title">Click with Shizuku</string>
     <string name="field_shizuku_touch_desc">Send the clicks and gestures as real touches through Shizuku instead of the accessibility service. You can keep using the screen (joysticks, ...) while the auto clicker is clicking.</string>
     <string name="field_shizuku_system_input_title">Use system input events</string>
-    <string name="field_shizuku_system_input_desc">Inject Android input events instead of writing raw touchscreen events. Your own touches are followed and sent along with the ones of the auto clicker, so you can keep touching the screen. Used automatically when the raw touchscreen mode isn\'t allowed on your phone.</string>
-    <string name="field_shizuku_merge_title">Merge with my touches (experimental)</string>
-    <string name="field_shizuku_merge_desc">Follow your own fingers (only while a scenario is started) and send them along with the touches of the auto clicker, so you can keep dragging while it clicks. Only works with the system input events mode. If your touchscreen stops answering: lock and unlock the screen, then turn this off.</string>
+    <string name="field_shizuku_system_input_desc">Inject Android input events instead of writing raw touchscreen events. Used automatically when the raw touchscreen mode isn\'t allowed on your phone. On its own, your own touch can be cut while the auto clicker taps: see "Take over the touchscreen".</string>
+    <string name="field_shizuku_proxy_title">Take over the touchscreen (experimental)</string>
+    <string name="field_shizuku_proxy_desc">While gestures are played, the auto clicker takes over the touchscreen and sends your touches to Android together with its own, as one device: you can keep dragging while it clicks (this is how apps like Panda Touch work). It gives the touchscreen back by itself when the clicking stops, or a couple of seconds after this app stops answering. If the screen ever stops answering: wait 5 seconds, or force stop this app. Only with Click with Shizuku and the system input events mode.</string>
     <string name="field_shizuku_capture_title">Capture the screen with Shizuku</string>
     <string name="field_shizuku_capture_desc">Capture the screen for the image detection with the screencap command, run through Shizuku. The screen recording permission is no longer requested. Slower than the normal recording (a few images per second).</string>
     <string name="field_shizuku_watchdog_title">Keep the accessibility service enabled</string>
