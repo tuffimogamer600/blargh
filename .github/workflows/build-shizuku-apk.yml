@@ -25,6 +25,25 @@ jobs:
           distribution: 'zulu'
           java-version: '21'
 
+      # The download of the NDK sometimes comes back corrupted: try again instead of failing the build.
+      - name: Install NDK (with retries)
+        shell: bash
+        run: |
+          NDK_VERSION="28.2.13676358"
+          SDKMANAGER="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          for attempt in 1 2 3 4; do
+            if yes | "$SDKMANAGER" --install "ndk;$NDK_VERSION" > /tmp/ndk-install.log 2>&1 \
+               && [ -f "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/$NDK_VERSION/source.properties" ]; then
+              echo "NDK $NDK_VERSION installed (attempt $attempt)"
+              exit 0
+            fi
+            echo "NDK install failed (attempt $attempt), cleaning and trying again"
+            tail -5 /tmp/ndk-install.log || true
+            rm -rf "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/$NDK_VERSION" "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/.temp" || true
+            sleep 10
+          done
+          echo "Could not install the NDK with sdkmanager, Gradle will try on its own"
+
       - name: Set NDK
         shell: bash
         run: |
