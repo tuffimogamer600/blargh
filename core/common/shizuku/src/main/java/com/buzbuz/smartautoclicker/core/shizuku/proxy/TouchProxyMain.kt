@@ -18,7 +18,6 @@ package com.buzbuz.smartautoclicker.core.shizuku.proxy
 
 import android.os.IBinder
 import android.os.SystemClock
-import android.system.Int32Ref
 import android.view.InputEvent
 import android.view.MotionEvent
 import java.io.BufferedReader
@@ -523,13 +522,27 @@ internal class TouchProxy(private val config: ProxyConfig) {
         try {
             val os = Class.forName("libcore.io.Libcore").getField("os").get(null)
             val osClass = Class.forName("libcore.io.Os")
-            try {
-                osClass.getMethod("ioctlInt", FileDescriptor::class.java, Int::class.javaPrimitiveType, Int32Ref::class.java)
-                    .invoke(os, fd, EVIOCGRAB, Int32Ref(1))
-            } catch (ignored: NoSuchMethodException) {
-                // Recent versions: the argument is a pointer to an int the system creates, which is all that is needed.
-                osClass.getMethod("ioctlInt", FileDescriptor::class.java, Int::class.javaPrimitiveType)
-                    .invoke(os, fd, EVIOCGRAB)
+            val intType = Int::class.javaPrimitiveType
+
+            // The argument is a pointer to an int, which is all the kernel needs to grab. Int32Ref is not part of the SDK.
+            val refClass: Class<*>? = try {
+                Class.forName("android.system.Int32Ref")
+            } catch (ignored: ClassNotFoundException) {
+                null
+            }
+            val withRef = refClass?.let {
+                try {
+                    osClass.getMethod("ioctlInt", FileDescriptor::class.java, intType, it)
+                } catch (ignored: NoSuchMethodException) {
+                    null
+                }
+            }
+
+            if (refClass != null && withRef != null) {
+                withRef.invoke(os, fd, EVIOCGRAB, refClass.getConstructor(intType).newInstance(1))
+            } else {
+                // Recent versions: the system creates the int pointer by itself.
+                osClass.getMethod("ioctlInt", FileDescriptor::class.java, intType).invoke(os, fd, EVIOCGRAB)
             }
         } catch (ex: InvocationTargetException) {
             throw ex.targetException ?: ex
